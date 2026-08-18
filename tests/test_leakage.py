@@ -74,16 +74,47 @@ def test_onboarding_only_allows_onboarding_but_not_step_pairs():
     assert check_record(clean, condition) == []
 
 
-def test_wrong_user_must_not_contain_the_target_own_choices():
+def _wrong_user_record(donor_id="User_1", own_turns=(), body_turn="Donor speaks."):
     condition = baseline(history="wrong_user")
-    record = _record(
+    return condition, _record(
         messages=[{"role": "advisor",
                    "content": "Panel Discussion - Advisor1: a Advisor2: b Advisor3: c"},
-                  {"role": "user", "content": "I pick AMZN."},
+                  {"role": "user", "content": body_turn},
                   {"role": "user", "content": "rank them"}],
         meta={"candidate_tickers": CANDS, "condition": condition.as_dict(),
               "choice_sources": ["human_ground_truth"],
-              "own_past_choices": {"1": "AMZN"}})
+              "donor_user_id": donor_id,
+              "own_turn_texts": list(own_turns)})
+
+
+def test_wrong_user_with_a_real_donor_is_clean():
+    condition, record = _wrong_user_record(own_turns=["I pick AMZN."])
+    assert check_record(record, condition) == []
+
+
+def test_wrong_user_sharing_a_ticker_is_not_a_leak():
+    """Two users picking AMZN is a coincidence among 10 candidates, not a leak."""
+    condition, record = _wrong_user_record(
+        own_turns=["I pick AMZN."], body_turn="I pick AMZN too, different words.")
+    assert check_record(record, condition) == []
+
+
+def test_wrong_user_replaying_the_targets_own_utterance_is_a_leak():
+    condition, record = _wrong_user_record(
+        own_turns=["I pick AMZN."], body_turn="I pick AMZN.")
+    assert "own_history_in_wrong_user" in {
+        v.kind for v in check_record(record, condition)}
+
+
+def test_wrong_user_with_the_target_as_donor_is_a_leak():
+    condition, record = _wrong_user_record(donor_id="User_0")
+    assert "own_history_in_wrong_user" in {
+        v.kind for v in check_record(record, condition)}
+
+
+def test_wrong_user_without_a_recorded_donor_is_a_leak():
+    condition, record = _wrong_user_record(donor_id=None)
+    record["meta"]["donor_user_id"] = None
     assert "own_history_in_wrong_user" in {
         v.kind for v in check_record(record, condition)}
 
