@@ -24,7 +24,7 @@
 
 | # | 决策点 | 结论 |
 |---|---|---|
-| D1 | Claude Code / Codex / OpenClaw 接入方式 | CLI subprocess provider |
+| D1 | 四个 agentic harness 接入方式 | CLI subprocess provider；harness 命令行可在 YAML 中声明（2026-08-18 追加 `deepseek_harness`，共 4 个） |
 | D2 | 代码组织 | 新建 `conv_finre_plus` 三层包，复用并统一 `multi_llm_finre` 底座；旧 CLI 保留可用 |
 | D3 | 分析层输入口径 | 从 harness 输出的 `final_rank` 重算全部指标 |
 | D4 | 交付节奏 | 全量实现，分三阶段交付（生成 → 数据集 → 分析） |
@@ -146,7 +146,8 @@ multi_llm_agent_finre_project/
   "schema_version": "cfp-1",
   "user_id": "User_0",
   "user_name": "...",
-  "source":     { "kind": "human|claude_code|codex|openclaw", "run_idx": 0 },
+  "source":     { "kind": "human|claude_code|codex|openclaw|deepseek_harness",
+                  "run_idx": 0 },
   "generation": { "arch": "multi_agent|single_agent",
                   "mode": "realization|simulation",
                   "config_fingerprint": "sha256:...",
@@ -236,7 +237,7 @@ subprocess 调用 `claude -p --output-format json` / `codex exec` / OpenClaw CLI
 | 维度 | 取值 | 出处 | baseline |
 |---|---|---|---|
 | `history` | market_only / onboarding_only / recent_3 / recent_5 / full / shuffled / wrong_user / contradictory | Table 4 | `full` |
-| `user_source` | human / claude_code / codex / openclaw | §4.3 | `human` |
+| `user_source` | human / claude_code / codex / openclaw / deepseek_harness | §4.3 | `human` |
 | `gen_arch` | multi_agent / single_agent | §5.7 | `multi_agent` |
 | `pref_protocol` | prefix_only / questionnaire_only / questionnaire_prior / oracle | §3.3, §5.5 | `questionnaire_prior` |
 | `sign` | constrained / free | §2.3（本文档新增） | `free` |
