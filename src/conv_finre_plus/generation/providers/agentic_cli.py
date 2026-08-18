@@ -39,7 +39,56 @@ HARNESS_SPECS: Dict[str, AgenticCLISpec] = {
         command=["openclaw", "run", "{prompt}"],
         version_command=["openclaw", "--version"],
     ),
+    # PLACEHOLDER: the real invocation is unknown until the tool is installed.
+    # Override it in YAML rather than editing this file -- see load_harness_specs.
+    "deepseek_harness": AgenticCLISpec(
+        name="deepseek_harness",
+        command=["deepseek-harness", "run", "{prompt}"],
+        version_command=["deepseek-harness", "--version"],
+    ),
 }
+
+# Presets whose command line has not yet been confirmed against a real install.
+UNVERIFIED_PRESETS = frozenset({"openclaw", "deepseek_harness"})
+
+
+def load_harness_specs(
+    overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, AgenticCLISpec]:
+    """Merge YAML-declared harness definitions over the built-in presets.
+
+    Lets a newly installed harness be wired up in config alone:
+
+        harnesses:
+          deepseek_harness:
+            command: ["deepseek", "chat", "--prompt", "{prompt}"]
+            version_command: ["deepseek", "--version"]
+            timeout_seconds: 600
+    """
+    specs = dict(HARNESS_SPECS)
+    for name, cfg in (overrides or {}).items():
+        base = specs.get(name)
+        command = list(cfg.get("command") or (base.command if base else []))
+        if not command:
+            raise ValueError(f"harness {name!r} needs a 'command'")
+        if "{prompt}" not in command:
+            raise ValueError(
+                f"harness {name!r} command must contain the '{{prompt}}' placeholder"
+            )
+        version_command = cfg.get("version_command")
+        specs[name] = AgenticCLISpec(
+            name=name,
+            command=command,
+            version_command=(
+                list(version_command) if version_command is not None
+                else (base.version_command if base else None)
+            ),
+            timeout_seconds=int(
+                cfg.get("timeout_seconds", base.timeout_seconds if base else 300)
+            ),
+            env=dict(cfg.get("env", base.env if base else {})),
+        )
+    return specs
 
 
 def _unwrap(stdout: str) -> str:

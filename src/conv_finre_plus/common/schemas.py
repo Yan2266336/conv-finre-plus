@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field, field_validator
 
 SCHEMA_VERSION = "cfp-1"
 
-SourceKind = Literal["human", "claude_code", "codex", "openclaw"]
+SourceKind = Literal[
+    "human", "claude_code", "codex", "openclaw", "deepseek_harness"
+]
 GenerationArch = Literal["multi_agent", "single_agent"]
 GenerationMode = Literal["realization", "simulation"]
 ChoiceSource = Literal["human_ground_truth", "simulated"]

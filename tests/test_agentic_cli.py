@@ -4,9 +4,11 @@ import pytest
 
 from conv_finre_plus.generation.providers.agentic_cli import (
     HARNESS_SPECS,
+    UNVERIFIED_PRESETS,
     AgenticCLIProvider,
     AgenticCLISpec,
     HarnessUnavailable,
+    load_harness_specs,
 )
 
 
@@ -16,8 +18,54 @@ def _fake_runner(stdout="", returncode=0, stderr=""):
     return run
 
 
-def test_preset_specs_cover_the_three_harnesses():
-    assert set(HARNESS_SPECS) == {"claude_code", "codex", "openclaw"}
+def test_preset_specs_cover_every_agentic_source():
+    assert set(HARNESS_SPECS) == {
+        "claude_code", "codex", "openclaw", "deepseek_harness"
+    }
+
+
+def test_every_preset_command_carries_the_prompt_placeholder():
+    for name, spec in HARNESS_SPECS.items():
+        assert "{prompt}" in spec.command, name
+
+
+def test_unverified_presets_are_declared():
+    """Presets whose real invocation is still a guess must be flagged."""
+    assert UNVERIFIED_PRESETS <= set(HARNESS_SPECS)
+    assert "claude_code" not in UNVERIFIED_PRESETS
+
+
+def test_yaml_override_replaces_a_preset_command():
+    specs = load_harness_specs({
+        "deepseek_harness": {
+            "command": ["deepseek", "chat", "--prompt", "{prompt}"],
+            "version_command": ["deepseek", "--version"],
+            "timeout_seconds": 600,
+        }
+    })
+    spec = specs["deepseek_harness"]
+    assert spec.command == ["deepseek", "chat", "--prompt", "{prompt}"]
+    assert spec.timeout_seconds == 600
+    # untouched presets survive
+    assert specs["claude_code"] == HARNESS_SPECS["claude_code"]
+
+
+def test_yaml_override_can_define_a_brand_new_harness():
+    specs = load_harness_specs({
+        "my_agent": {"command": ["myagent", "{prompt}"]}
+    })
+    assert specs["my_agent"].command == ["myagent", "{prompt}"]
+    assert specs["my_agent"].timeout_seconds == 300
+
+
+def test_yaml_override_rejects_a_command_without_the_placeholder():
+    with pytest.raises(ValueError, match="placeholder"):
+        load_harness_specs({"broken": {"command": ["tool", "run"]}})
+
+
+def test_yaml_override_rejects_a_new_harness_without_a_command():
+    with pytest.raises(ValueError, match="needs a 'command'"):
+        load_harness_specs({"nameless": {"timeout_seconds": 60}})
 
 
 def test_prompt_placeholder_is_substituted():
