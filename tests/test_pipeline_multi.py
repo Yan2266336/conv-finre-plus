@@ -1,0 +1,155 @@
+import pytest
+
+from conv_finre_plus.common.references import build_reference_views
+from conv_finre_plus.common.schemas import PreferenceEstimate, SnapshotEntry
+from conv_finre_plus.generation.evidence import GenerationContext
+from conv_finre_plus.generation.pipeline_multi import MultiAgentPipeline, ScriptedBackend
+
+CANDS = ["AMZN", "TSLA"]
+
+ADVISORS_OK = (
+    "utility: A steady pick for you (AMZN).\n"
+    "momentum: Strongest recent run (TSLA).\n"
+    "risk: Calmest name here (AMZN).\n"
+)
+OK_CRITIQUE = '{"ok": true, "violations": []}'
+OK_COORD = '{"accept": true, "reason": "ok"}'
+
+
+def _entry(mu, var):
+    return SnapshotEntry(mu=mu, var=var, mdd=0.01, ret_7d=0.03, vol=0.01,
+                         current_price=100.0, price_trend=[99.0, 100.0])
+
+
+def _ctx():
+    return GenerationContext(
+        user_id="User_0", user_name="Yan Wang", profile={"Risk": "moderate"},
+        tape_tickers=CANDS,
+        snapshots_by_step={1: {"AMZN": _entry(0.01, 1e-4),
+                               "TSLA": _entry(0.02, 4e-4)}},
+        observed_choices={1: "AMZN"},
+        preference=PreferenceEstimate(protocol="oracle", sign="constrained",
+                                      lambda_value=0.2, gamma_value=0.1,
+                                      n_evidence_steps=23),
+        onboarding=[], step_history=[],
+    )
+
+
+def _views(ctx):
+    return build_reference_views(ctx.snapshots_by_step[1], CANDS,
+                                 lam_c=0.2, gam_c=0.1, lam_f=0.2, gam_f=0.1)
+
+
+def _pipeline(user_msgs, critiques, coords=None, max_regenerations=2):
+    return MultiAgentPipeline(
+        backends={
+            "profile_interpreter": ScriptedBackend({"profile_interpreter": ["cues"]}),
+            "market_narrator": ScriptedBackend({"market_narrator": ["narration"]}),
+            "advisors": ScriptedBackend({"advisors": [ADVISORS_OK] * 6}),
+            "user_realizer": ScriptedBackend({"user_realizer": user_msgs}),
+            "consistency_critic": ScriptedBackend({"consistency_critic": critiques}),
+            "coordinator": ScriptedBackend({"coordinator": coords or [OK_COORD] * 6}),
+        },
+        max_regenerations=max_regenerations,
+    )
+
+
+def test_clean_step_produces_a_valid_record():
+    ctx = _ctx()
+    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert rec.step == 1
+    assert rec.user_turn.choice == "AMZN"
+    assert rec.user_turn.choice_source == "human_ground_truth"
+    assert rec.critic.violations == []
+    assert rec.critic.n_regenerations == 0
+    assert sorted(rec.advisor_panel.utility_advisor.rank) == sorted(CANDS)
+
+
+def test_advisor_ranks_come_from_the_reference_views():
+    ctx = _ctx()
+    views = _views(ctx)
+    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="realization", references=views)
+    assert rec.advisor_panel.utility_advisor.rank == views.utility_rank
+    assert rec.advisor_panel.momentum_advisor.rank == views.momentum_rank
+    assert rec.advisor_panel.safety_advisor.rank == views.safety_rank
+
+
+def test_realization_mode_forces_the_recorded_choice():
+    ctx = _ctx()
+    rec = _pipeline(["Actually I want TSLA."], [OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.user_turn.choice == "AMZN"
+
+
+def test_simulation_mode_keeps_the_model_choice():
+    ctx = _ctx()
+    rec = _pipeline(["I want TSLA."], [OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="simulation", references=_views(ctx))
+    assert rec.user_turn.choice == "TSLA"
+    assert rec.user_turn.choice_source == "simulated"
+
+
+def test_critic_rejection_triggers_regeneration():
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["My lambda is 0.2 so AMZN.", "I'll take AMZN."],
+        critiques=['{"ok": false, "violations": ["hidden parameter leaked"]}',
+                   OK_CRITIQUE],
+    )
+    rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.critic.n_regenerations == 1
+    assert rec.user_turn.msg == "I'll take AMZN."
+    assert "hidden parameter leaked" in rec.critic.violations
+
+
+def test_coordinator_rejection_alone_also_triggers_regeneration():
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["draft one AMZN", "draft two AMZN"],
+        critiques=[OK_CRITIQUE, OK_CRITIQUE],
+        coords=['{"accept": false, "reason": "tone"}', OK_COORD],
+    )
+    rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.critic.n_regenerations == 1
+    assert rec.user_turn.msg == "draft two AMZN"
+
+
+def test_regeneration_is_capped_and_violations_are_kept():
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["bad AMZN"] * 6,
+        critiques=['{"ok": false, "violations": ["nope"]}'] * 6,
+        coords=['{"accept": false, "reason": "retry"}'] * 6,
+        max_regenerations=2,
+    )
+    rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.critic.n_regenerations == 2
+    assert "nope" in rec.critic.violations
+
+
+def test_onboarding_is_parsed_into_turns():
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["advisor: Tell me about work.\nuser: I teach.\n"
+                   "advisor: And risk?\nuser: I worry."],
+        critiques=[OK_CRITIQUE],
+    )
+    turns = pipe.run_onboarding(ctx)
+    assert [t["role"] for t in turns] == ["advisor", "user", "advisor", "user"]
+
+
+def test_provenance_records_every_role_call():
+    ctx = _ctx()
+    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+    roles_seen = {call.role for call in rec.provenance}
+    assert {"market_narrator", "advisors", "user_realizer",
+            "consistency_critic", "coordinator"} <= roles_seen
+
+
+def test_missing_backend_raises():
+    with pytest.raises(ValueError, match="missing backends"):
+        MultiAgentPipeline(backends={"advisors": ScriptedBackend({"advisors": ["x"]})})

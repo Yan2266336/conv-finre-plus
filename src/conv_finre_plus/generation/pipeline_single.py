@@ -1,0 +1,143 @@
+"""Single-agent paired control arm (spec §5.3).
+
+Consumes exactly the same evidence as the multi-agent arm but produces the
+whole turn in one call, with no critic or coordinator stage.
+"""
+from __future__ import annotations
+
+import re
+from typing import Dict, List, Optional
+
+from ..common.cache import ContentCache
+from ..common.references import ReferenceViews
+from ..common.schemas import (
+    AdvisorPanel,
+    AdvisorTurn,
+    CriticReport,
+    RoleCall,
+    StepRecord,
+    UserTurn,
+)
+from . import evidence as ev
+from . import roles
+from .pipeline_multi import LLMBackend
+
+_SYSTEM = (
+    "You simulate one step of a longitudinal financial advisory conversation. "
+    "Produce a three-advisor panel and the investor's reply in a single answer. "
+    "Advisor 1 (Rational Utility) argues for the most balanced risk-adjusted "
+    "choice, Advisor 2 (Market Momentum) for the strongest recent trend, "
+    "Advisor 3 (Risk Sensitivity) for capital preservation. "
+    + roles._NO_LEAK +
+    "Return exactly four lines prefixed 'utility:', 'momentum:', 'risk:', "
+    "'user:'. Each advisor names one ticker in parentheses. "
+    "Plain text only, no JSON, no markdown fences."
+)
+
+
+class SingleAgentPipeline:
+    def __init__(
+        self, backend: LLMBackend, cache: Optional[ContentCache] = None
+    ) -> None:
+        self.backend = backend
+        self.cache = cache
+
+    def _call(
+        self, system: str, bundle: ev.EvidenceBundle,
+        provenance: List[RoleCall], salt: str = "",
+    ) -> str:
+        user = roles.render_user_prompt(bundle)
+
+        def compute() -> str:
+            return self.backend.generate(system_prompt=system, user_prompt=user)
+
+        if self.cache is None:
+            text = compute()
+        else:
+            text = self.cache.get_or_compute(
+                {
+                    "role": "single_agent",
+                    "evidence": bundle.hash,
+                    "model": getattr(self.backend, "model", "unknown"),
+                    "salt": salt,
+                },
+                compute,
+            )
+        provenance.append(
+            RoleCall(
+                role="single_agent",
+                provider=getattr(self.backend, "name", "unknown"),
+                model=getattr(self.backend, "model", "unknown"),
+                evidence_hash=bundle.hash,
+            )
+        )
+        return text
+
+    def run_onboarding(self, ctx: ev.GenerationContext) -> List[Dict[str, str]]:
+        provenance: List[RoleCall] = []
+        bundle = ev.for_profile_interpreter(ctx)
+        return roles.parse_onboarding(
+            self._call(roles.ONBOARDING_SYSTEM, bundle, provenance, salt="onboarding")
+        )
+
+    def run_step(
+        self,
+        ctx: ev.GenerationContext,
+        step: int,
+        mode: str,
+        references: ReferenceViews,
+    ) -> StepRecord:
+        provenance: List[RoleCall] = []
+
+        # Same evidence as the multi-agent arm: advisor view plus user view.
+        bundle = ev.EvidenceBundle(
+            role="single_agent",
+            payload={
+                "advisor_view": ev.for_advisors(ctx, step).payload,
+                "user_view": ev.for_user_realizer(ctx, step, mode).payload,
+            },
+        )
+
+        text = roles.strip_fences(
+            self._call(_SYSTEM, bundle, provenance, salt=f"step{step}")
+        )
+        panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
+
+        user_match = re.search(
+            r"^\s*user\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE
+        )
+        if not user_match:
+            raise ValueError(f"missing user line in single-agent output:\n{text[:500]}")
+        user_msg = user_match.group(1).strip()
+
+        if mode == "realization":
+            choice = ctx.observed_choices[step]
+            choice_source = "human_ground_truth"
+        else:
+            choice = (
+                roles.extract_ticker(user_msg, ctx.tape_tickers)
+                or references.revealed_rank[0]
+            )
+            choice_source = "simulated"
+
+        return StepRecord(
+            step=step,
+            date="",
+            market_snapshot=ctx.snapshots_by_step[step],
+            preference_used_in_generation=ctx.preference,
+            advisor_panel=AdvisorPanel(
+                utility_advisor=AdvisorTurn(
+                    msg=panel_parsed["utility_advisor"]["msg"],
+                    rank=references.utility_rank),
+                momentum_advisor=AdvisorTurn(
+                    msg=panel_parsed["momentum_advisor"]["msg"],
+                    rank=references.momentum_rank),
+                safety_advisor=AdvisorTurn(
+                    msg=panel_parsed["safety_advisor"]["msg"],
+                    rank=references.safety_rank),
+            ),
+            user_turn=UserTurn(
+                msg=user_msg, choice=choice, choice_source=choice_source),
+            critic=CriticReport(violations=[], n_regenerations=0),
+            provenance=provenance,
+        )

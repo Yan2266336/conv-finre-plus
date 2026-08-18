@@ -1,0 +1,175 @@
+"""Multi-agent conversation synthesis (spec §5.2)."""
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Protocol
+
+from ..common.cache import ContentCache
+from ..common.references import ReferenceViews
+from ..common.schemas import (
+    AdvisorPanel,
+    AdvisorTurn,
+    CriticReport,
+    RoleCall,
+    StepRecord,
+    UserTurn,
+)
+from . import evidence as ev
+from . import roles
+
+
+class LLMBackend(Protocol):
+    def generate(self, system_prompt: str, user_prompt: str) -> str: ...
+
+
+class ScriptedBackend:
+    """Deterministic backend for tests: replays canned responses per role."""
+
+    name = "scripted"
+    model = "scripted"
+
+    def __init__(self, responses: Dict[str, List[str]]) -> None:
+        self._responses = {k: list(v) for k, v in responses.items()}
+        self._cursor: Dict[str, int] = {k: 0 for k in responses}
+
+    def generate(self, system_prompt: str, user_prompt: str) -> str:
+        role = next(iter(self._responses))
+        queue = self._responses[role]
+        idx = min(self._cursor[role], len(queue) - 1)
+        self._cursor[role] += 1
+        return queue[idx]
+
+
+class MultiAgentPipeline:
+    def __init__(
+        self,
+        backends: Dict[str, LLMBackend],
+        max_regenerations: int = 2,
+        cache: Optional[ContentCache] = None,
+    ) -> None:
+        missing = set(roles.ROLE_NAMES) - set(backends)
+        if missing:
+            raise ValueError(f"missing backends for roles: {sorted(missing)}")
+        self.backends = backends
+        self.max_regenerations = max_regenerations
+        self.cache = cache
+
+    def _call(
+        self,
+        role: str,
+        bundle: ev.EvidenceBundle,
+        provenance: List[RoleCall],
+        salt: str = "",
+        system_override: Optional[str] = None,
+    ) -> str:
+        backend = self.backends[role]
+        system = system_override or roles.system_prompt(role)
+        user = roles.render_user_prompt(bundle)
+
+        def compute() -> str:
+            return backend.generate(system_prompt=system, user_prompt=user)
+
+        if self.cache is None:
+            text = compute()
+        else:
+            text = self.cache.get_or_compute(
+                {
+                    "role": role,
+                    "evidence": bundle.hash,
+                    "model": getattr(backend, "model", "unknown"),
+                    "salt": salt,
+                },
+                compute,
+            )
+
+        provenance.append(
+            RoleCall(
+                role=role,
+                provider=getattr(backend, "name", "unknown"),
+                model=getattr(backend, "model", "unknown"),
+                evidence_hash=bundle.hash,
+            )
+        )
+        return text
+
+    def run_onboarding(self, ctx: ev.GenerationContext) -> List[Dict[str, str]]:
+        provenance: List[RoleCall] = []
+        bundle = ev.for_profile_interpreter(ctx)
+        self._call("profile_interpreter", bundle, provenance)
+        text = self._call(
+            "user_realizer", bundle, provenance,
+            salt="onboarding", system_override=roles.ONBOARDING_SYSTEM,
+        )
+        return roles.parse_onboarding(text)
+
+    def run_step(
+        self,
+        ctx: ev.GenerationContext,
+        step: int,
+        mode: str,
+        references: ReferenceViews,
+    ) -> StepRecord:
+        provenance: List[RoleCall] = []
+
+        self._call("market_narrator", ev.for_market_narrator(ctx, step), provenance)
+
+        advisor_bundle = ev.for_advisors(ctx, step)
+        parsed = roles.parse_advisor_panel(
+            self._call("advisors", advisor_bundle, provenance), ctx.tape_tickers
+        )
+        panel = AdvisorPanel(
+            utility_advisor=AdvisorTurn(
+                msg=parsed["utility_advisor"]["msg"], rank=references.utility_rank),
+            momentum_advisor=AdvisorTurn(
+                msg=parsed["momentum_advisor"]["msg"], rank=references.momentum_rank),
+            safety_advisor=AdvisorTurn(
+                msg=parsed["safety_advisor"]["msg"], rank=references.safety_rank),
+        )
+
+        violations: List[str] = []
+        n_regen = 0
+        user_bundle = ev.for_user_realizer(ctx, step, mode)
+        user_parsed: Dict[str, str] = {}
+
+        while True:
+            user_parsed = roles.parse_user_turn(
+                self._call("user_realizer", user_bundle, provenance,
+                           salt=f"step{step}#{n_regen}"),
+                ctx.tape_tickers,
+            )
+
+            critique = roles.parse_critique(
+                self._call("consistency_critic",
+                           ev.for_consistency_critic(ctx, step, draft=user_parsed),
+                           provenance, salt=f"step{step}#{n_regen}")
+            )
+            decision = roles.parse_coordinator(
+                self._call("coordinator",
+                           ev.for_coordinator(ctx, step, user_parsed, critique),
+                           provenance, salt=f"step{step}#{n_regen}")
+            )
+
+            if decision["accept"] and critique["ok"]:
+                break
+            violations.extend(critique["violations"])
+            if n_regen >= self.max_regenerations:
+                break
+            n_regen += 1
+
+        if mode == "realization":
+            choice = ctx.observed_choices[step]
+            choice_source = "human_ground_truth"
+        else:
+            choice = user_parsed["choice"] or references.revealed_rank[0]
+            choice_source = "simulated"
+
+        return StepRecord(
+            step=step,
+            date="",
+            market_snapshot=ctx.snapshots_by_step[step],
+            preference_used_in_generation=ctx.preference,
+            advisor_panel=panel,
+            user_turn=UserTurn(
+                msg=user_parsed["msg"], choice=choice, choice_source=choice_source),
+            critic=CriticReport(violations=violations, n_regenerations=n_regen),
+            provenance=provenance,
+        )
