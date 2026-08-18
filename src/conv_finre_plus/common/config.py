@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class GenerationRunConfig(BaseModel):
@@ -30,3 +30,28 @@ class GenerationRunConfig(BaseModel):
 def load_generation_config(path: str | Path) -> GenerationRunConfig:
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     return GenerationRunConfig.model_validate(data)
+
+
+class DatasetRunConfig(BaseModel):
+    run_name: str
+    questionnaire_path: str
+    market_json_path: str
+    output_dir: str = "outputs/cfp_datasets"
+
+    conversations_dir: Optional[str] = None
+    legacy_user_conversation_dir: Optional[str] = None
+
+    conditions: List[Dict[str, Any]] = Field(default_factory=list)
+    max_conditions: int = 200
+    max_steps: int = 23
+
+    @model_validator(mode="after")
+    def _needs_a_source(self) -> "DatasetRunConfig":
+        if not self.conversations_dir and not self.legacy_user_conversation_dir:
+            raise ValueError("set conversations_dir or legacy_user_conversation_dir")
+        return self
+
+
+def load_dataset_config(path: str | Path) -> DatasetRunConfig:
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return DatasetRunConfig.model_validate(data)

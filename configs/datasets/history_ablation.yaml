@@ -1,0 +1,16 @@
+run_name: history_ablation
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+market_json_path: data/market/multi_assets_20251017.json
+legacy_user_conversation_dir: ../user_conversation
+output_dir: outputs/cfp_datasets
+max_steps: 23
+
+# RQ5: vary history only, everything else at baseline.
+conditions:
+  - sweep: history
+    base:
+      user_source: human
+      gen_arch: single_agent
+      pref_protocol: questionnaire_prior
+      sign: free
+      utility_model: primary

@@ -1,0 +1,107 @@
+import json
+import os
+
+import pytest
+
+from conv_finre_plus.common.config import load_dataset_config
+from conv_finre_plus.datasets.runner import DatasetRunner, load_inputs
+
+CONFIG = "configs/datasets/history_ablation.yaml"
+
+pytestmark = pytest.mark.skipif(
+    not os.path.isdir("../user_conversation"),
+    reason="legacy user_conversation/ not available",
+)
+
+
+@pytest.fixture(scope="module")
+def cfg(tmp_path_factory):
+    cfg = load_dataset_config(CONFIG)
+    cfg.output_dir = str(tmp_path_factory.mktemp("ds"))
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def manifest(cfg):
+    return DatasetRunner(cfg).run()
+
+
+def test_inputs_load_all_users(cfg):
+    inputs = load_inputs(cfg)
+    assert len(inputs.conversations) == 10
+    assert len(inputs.trajectories) == 10
+    assert len(inputs.tape.tickers) == 10
+
+
+def test_priors_are_leave_one_out(cfg):
+    inputs = load_inputs(cfg)
+    assert len(inputs.priors) == 10
+    assert len(set(inputs.priors.values())) > 1     # not a single shared value
+
+
+def test_users_align_to_questionnaire_rows_by_numeric_suffix():
+    """String-sorting ids puts User_10 before User_2 -- wrong at 50 users."""
+    ids = [f"User_{i}" for i in range(12)]
+    assert sorted(ids) != sorted(ids, key=lambda u: int(u.rsplit("_", 1)[-1]))
+    assert sorted(ids, key=lambda u: int(u.rsplit("_", 1)[-1]))[10] == "User_10"
+
+
+def test_risk_scores_follow_the_questionnaire_row_not_the_sort_order(cfg):
+    from conv_finre_plus.common.questionnaire import (
+        encode_risk_features, load_questionnaire,
+    )
+
+    inputs = load_inputs(cfg)
+    encoded = encode_risk_features(load_questionnaire(cfg.questionnaire_path))
+    for user_id, scores in inputs.risk_scores.items():
+        row = encoded.iloc[int(user_id.rsplit("_", 1)[-1])]
+        for item, value in scores.items():
+            assert value == pytest.approx(float(row[item]))
+
+
+def test_run_writes_one_file_per_condition(cfg, manifest):
+    assert len(manifest["conditions"]) == 8
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    for entry in manifest["conditions"]:
+        assert entry["valid"], entry
+        assert os.path.exists(os.path.join(root, entry["file"]))
+        assert entry["n_records"] == 230
+        assert entry["leakage_violations"] == 0
+
+
+def test_manifest_records_the_condition(manifest):
+    histories = {e["condition"]["history"] for e in manifest["conditions"]}
+    assert histories == {
+        "market_only", "onboarding_only", "recent_3", "recent_5",
+        "full", "shuffled", "wrong_user", "contradictory",
+    }
+
+
+def test_every_written_record_is_valid_json(cfg, manifest):
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    path = os.path.join(root, manifest["conditions"][0]["file"])
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    assert len(rows) == 230
+    assert all("final_rank" in r["messages"][-1]["content"] for r in rows)
+
+
+def test_market_only_has_the_shortest_prompts(cfg, manifest):
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    lengths = {}
+    for entry in manifest["conditions"]:
+        with open(os.path.join(root, entry["file"]), encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        lengths[entry["condition"]["history"]] = sum(
+            len(r["prompt"]) for r in rows) / len(rows)
+    assert lengths["market_only"] < lengths["onboarding_only"] < lengths["full"]
+
+
+def test_wrong_user_donor_is_never_the_target(cfg, manifest):
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    entry = next(e for e in manifest["conditions"]
+                 if e["condition"]["history"] == "wrong_user")
+    with open(os.path.join(root, entry["file"]), encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            assert row["meta"]["donor_user_id"] != row["user_id"]

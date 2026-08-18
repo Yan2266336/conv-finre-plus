@@ -1,0 +1,18 @@
+run_name: legacy_parity
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+market_json_path: data/market/multi_assets_20251017.json
+legacy_user_conversation_dir: ../user_conversation
+output_dir: outputs/cfp_datasets
+max_steps: 23
+
+# Reproduces evaluation/conv_finre_eval_10users.jsonl exactly.
+conditions:
+  - baseline:
+      history: full
+      user_source: human
+      gen_arch: single_agent
+      pref_protocol: oracle
+      sign: constrained
+      utility_model: primary
+      regime: base
+      counterfactual: none
