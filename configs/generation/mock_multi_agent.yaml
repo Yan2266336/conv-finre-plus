@@ -1,0 +1,21 @@
+run_name: mock_multi_agent
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+trajectories_dir: data/trajectories
+market_json_path: data/market/multi_assets_20251017.json
+output_dir: outputs/cfp
+cache_dir: .cache/cfp/mock_multi_agent
+
+arch: multi_agent
+mode: realization
+pref_protocol: oracle
+pref_sign: constrained
+utility_model: primary
+max_steps: 23
+
+backends:
+  profile_interpreter: {provider: mock}
+  market_narrator:     {provider: mock}
+  advisors:            {provider: mock}
+  user_realizer:       {provider: mock}
+  consistency_critic:  {provider: mock}
+  coordinator:         {provider: mock}

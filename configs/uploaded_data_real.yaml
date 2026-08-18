@@ -1,0 +1,56 @@
+run_name: uploaded_data_real_run
+questionnaire_excel_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+summaries_dir: data/trajectories
+output_dir: outputs/
+stock_json_path: data/market/multi_assets_20251017.json
+max_steps: 23
+start_index: 0
+recent_history_window: 4
+parallel_advisors: true
+save_history: true
+enforce_user_ground_truth_choice: true
+allow_market_reconstruction_from_summaries: true
+market_warmup_pad_days: 7
+
+agents:
+  utility_advisor:
+    role_name: rational_utility_advisor
+    model:
+      provider: openai
+      model: gpt-5.2
+      api_key: ${OPENAI_API_KEY}
+      generation:
+        reasoning_effort: medium
+        verbosity: low
+        max_output_tokens: 512
+
+  momentum_advisor:
+    role_name: market_momentum_advisor
+    model:
+      provider: google_genai
+      model: gemini-3.1-pro-preview
+      api_key: ${GEMINI_API_KEY}
+      generation:
+        temperature: 0.2
+        max_output_tokens: 1200
+
+  risk_advisor:
+    role_name: risk_sensitivity_advisor
+    model:
+      provider: openai
+      model: gpt-4o
+      api_key: ${OPENAI_API_KEY}
+      generation:
+        temperature: 0.2
+        max_output_tokens: 512
+
+  user:
+    role_name: user
+    model:
+      provider: openai_compatible
+      model: deepseek-chat
+      api_key: ${DEEPSEEK_API_KEY}
+      base_url: https://api.deepseek.com
+      generation:
+        temperature: 0.5
+        max_output_tokens: 512

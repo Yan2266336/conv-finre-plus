@@ -1,0 +1,50 @@
+run_name: uploaded_data_mock_run
+questionnaire_excel_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+summaries_dir: data/trajectories
+output_dir: outputs/
+stock_json_path: data/market/multi_assets_20251017.json
+max_steps: 23
+start_index: 0
+recent_history_window: 4
+parallel_advisors: true
+save_history: true
+enforce_user_ground_truth_choice: true
+allow_market_reconstruction_from_summaries: true
+market_warmup_pad_days: 7
+
+agents:
+  utility_advisor:
+    role_name: rational_utility_advisor
+    model:
+      provider: mock
+      model: mock-utility
+      generation:
+        temperature: 0.0
+        max_output_tokens: 200
+
+  momentum_advisor:
+    role_name: market_momentum_advisor
+    model:
+      provider: mock
+      model: mock-momentum
+      generation:
+        temperature: 0.0
+        max_output_tokens: 200
+
+  risk_advisor:
+    role_name: risk_sensitivity_advisor
+    model:
+      provider: mock
+      model: mock-risk
+      generation:
+        temperature: 0.0
+        max_output_tokens: 200
+
+  user:
+    role_name: user
+    model:
+      provider: mock
+      model: mock-user
+      generation:
+        temperature: 0.0
+        max_output_tokens: 200
