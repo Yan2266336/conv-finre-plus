@@ -73,6 +73,7 @@ class AnalysisRunConfig(BaseModel):
     primary_condition: Optional[str] = None
     models: Optional[List[str]] = None
     rqs: List[str] = Field(default_factory=lambda: ["rq1"])
+    risk_scores_from_questionnaire: bool = True
     h_values: List[int] = Field(default_factory=lambda: [5, 10, 20])
     n_synth: int = 10
     seed: int = 0

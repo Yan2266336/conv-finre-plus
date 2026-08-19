@@ -248,3 +248,36 @@ def test_rq4_rejects_a_metric_the_labels_cannot_support():
     with pytest.raises(ValueError, match="not supported by these labels"):
         rq4_recommender_capability({"full": frame}, reference="utility",
                                    metric="NUR")
+
+
+def test_rq1_includes_the_section_5_5_tables(trajectories):
+    tape, trajs = trajectories
+    result = rq1_preference_recoverability(tape, trajs)
+    for key in ("protocol_comparison", "protocol_label_agreement", "stabilisation"):
+        assert key in result, key
+    assert set(result["protocol_comparison"]["protocol"]) == {
+        "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle"}
+
+
+def test_rq1_calibration_appears_when_risk_scores_are_supplied(trajectories):
+    from conv_finre_plus.common.questionnaire import (
+        encode_risk_features, load_questionnaire,
+    )
+
+    tape, trajs = trajectories
+    encoded = encode_risk_features(load_questionnaire(
+        "data/questionnaires/IR Stock Questionaires (Responses).xlsx"))
+    risk = {u: {k: float(v) for k, v in encoded.iloc[i].items()}
+            for i, u in enumerate(sorted(trajs))}
+
+    result = rq1_preference_recoverability(tape, trajs, risk_scores=risk)
+    assert "questionnaire_calibration" in result
+    assert "calibration_bins" in result
+    assert len(result["questionnaire_calibration"]) == 1
+    assert "spearman_aversion" in result["questionnaire_calibration"].columns
+
+
+def test_rq1_omits_calibration_without_risk_scores(trajectories):
+    tape, trajs = trajectories
+    result = rq1_preference_recoverability(tape, trajs)
+    assert "questionnaire_calibration" not in result

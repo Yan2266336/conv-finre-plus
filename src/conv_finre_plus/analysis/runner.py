@@ -75,7 +75,22 @@ class AnalysisRunner:
 
         if "rq1" in cfg.rqs:
             tape, trajectories = _load_trajectories(cfg)
-            result = rq1_preference_recoverability(tape, trajectories)
+
+            risk_scores = None
+            if cfg.risk_scores_from_questionnaire:
+                from ..common.questionnaire import (
+                    encode_risk_features, load_questionnaire,
+                )
+                encoded = encode_risk_features(
+                    load_questionnaire(cfg.questionnaire_path))
+                risk_scores = {
+                    user: {k: float(v) for k, v in encoded.iloc[index].items()}
+                    for index, user in enumerate(sorted(trajectories))
+                    if index < len(encoded)
+                }
+
+            result = rq1_preference_recoverability(
+                tape, trajectories, risk_scores=risk_scores)
             for key, frame in result.items():
                 emit_table(frame, f"rq1_{key}", f"RQ1 {key.replace('_', ' ')}")
 
@@ -98,8 +113,25 @@ class AnalysisRunner:
                 + ", ".join(
                     f"{r['sign']}={r['diagonal_best_rate']:.2f}"
                     for _, r in result["separation"].iterrows()),
-                "",
             ]
+
+            settled = result["stabilisation"]["steps_to_rank_stability"].dropna()
+            report.append(
+                "- steps until the induced ranking stabilises: "
+                + (f"median {int(settled.median())} over {len(settled)}/"
+                   f"{len(result['stabilisation'])} users"
+                   if len(settled) else "no user stabilised within the horizon")
+            )
+            if "questionnaire_calibration" in result:
+                calibration = result["questionnaire_calibration"].iloc[0]
+                report.append(
+                    "- questionnaire vs behavioural aversion: "
+                    f"Spearman {calibration['spearman_aversion']:.3f}, "
+                    f"calibration slope {calibration['calibration_slope']:.3f}, "
+                    f"R2 {calibration['r_squared']:.3f}, "
+                    f"risk-group agreement {calibration['risk_group_agreement']:.2f}"
+                )
+            report.append("")
 
         if "rq4" in cfg.rqs:
             if not frames:

@@ -224,3 +224,74 @@ def benchmark_fidelity(
         "effect_size_correlation": effect_corr,
         "n_models": float(len(models)),
     }
+
+
+SIGNATURE_DIMENSIONS = ("EAS_utility", "EAS_momentum", "EAS_safety")
+
+
+def diagnostic_signature(
+    scored: "pd.DataFrame",
+    dimensions: Sequence[str] = SIGNATURE_DIMENSIONS,
+) -> Dict[str, Dict[str, float]]:
+    """Each model's characteristic profile across the reference views.
+
+    Two user sources can produce the same overall score while disagreeing about
+    *why* a model scores that way; the signature is what makes that visible
+    (spec §5.10).
+    """
+    available = [d for d in dimensions if d in scored.columns]
+    grouped = scored.groupby("model")[available].mean()
+    return {str(model): {d: float(row[d]) for d in available}
+            for model, row in grouped.iterrows()}
+
+
+def signature_agreement(
+    human_signatures: Dict[str, Dict[str, float]],
+    sim_signatures: Dict[str, Dict[str, float]],
+) -> "pd.DataFrame":
+    """Per-model comparison of diagnostic signatures."""
+    import pandas as pd
+
+    rows = []
+    for model in sorted(set(human_signatures) & set(sim_signatures)):
+        human, simulated = human_signatures[model], sim_signatures[model]
+        shared = [d for d in human if d in simulated]
+        hv = np.array([human[d] for d in shared], dtype=float)
+        sv = np.array([simulated[d] for d in shared], dtype=float)
+
+        denominator = float(np.linalg.norm(hv) * np.linalg.norm(sv))
+        row = {
+            "model": model,
+            "cosine_similarity": (float(np.dot(hv, sv) / denominator)
+                                  if denominator > 1e-12 else 0.0),
+            "euclidean_distance": float(np.linalg.norm(hv - sv)),
+            "n_dimensions": float(len(shared)),
+        }
+        for dimension in shared:
+            row[f"delta_{dimension}"] = simulated[dimension] - human[dimension]
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def history_gain_pattern(
+    ablation_table: "pd.DataFrame",
+    baseline_condition: str,
+    metric: str = "mean",
+) -> Dict[str, Dict[str, float]]:
+    """How much each history condition lifts each model above the baseline."""
+    if baseline_condition not in set(ablation_table["condition_name"]):
+        raise ValueError(
+            f"baseline condition {baseline_condition!r} is not in the table")
+
+    out: Dict[str, Dict[str, float]] = {}
+    for model, block in ablation_table.groupby("model"):
+        indexed = block.set_index("condition_name")[metric]
+        if baseline_condition not in indexed.index:
+            continue
+        base = float(indexed.loc[baseline_condition])
+        out[str(model)] = {
+            str(condition): float(value) - base
+            for condition, value in indexed.items()
+            if condition != baseline_condition
+        }
+    return out

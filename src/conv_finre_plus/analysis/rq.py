@@ -1,7 +1,7 @@
 """Research-question entry points (spec §7.4)."""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -23,9 +23,19 @@ def rq1_preference_recoverability(
     tape: MarketTape,
     trajectories: Dict[str, Sequence[ChoiceObservation]],
     priors: Optional[Dict[str, Tuple[float, float]]] = None,
+    risk_scores: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> Dict[str, pd.DataFrame]:
-    """How reliably can risk preferences be recovered, and how much history
-    is needed before the estimates stabilise?"""
+    """How reliably can risk preferences be recovered, how do the four
+    estimation protocols compare, do they agree with the questionnaire, and how
+    much history is needed before the estimates settle? (spec §5.5)"""
+    from .recoverability import (
+        cohort_stabilisation,
+        protocol_comparison,
+        protocol_label_agreement,
+        questionnaire_calibration,
+        questionnaire_calibration_bins,
+    )
+
     out: Dict[str, pd.DataFrame] = {
         "cohort_constrained": cohort_identification(trajectories, sign="constrained"),
         "cohort_free": cohort_identification(trajectories, sign="free"),
@@ -41,13 +51,30 @@ def rq1_preference_recoverability(
     out["separation"] = pd.DataFrame(separation_rows)
     out["discriminativeness"] = pd.DataFrame(discriminative_rows)
 
+    resolved_priors = priors or {u: (0.0, 0.0) for u in trajectories}
+
     convergence = []
     for user, trajectory in trajectories.items():
         frame = prefix_convergence(
-            trajectory, sign="free", prior=(priors or {}).get(user, (0.0, 0.0)))
+            trajectory, sign="free", prior=resolved_priors.get(user, (0.0, 0.0)))
         frame["user"] = user
         convergence.append(frame)
     out["convergence"] = pd.concat(convergence, ignore_index=True)
+
+    out["protocol_comparison"] = protocol_comparison(
+        tape, trajectories, resolved_priors)
+    out["protocol_label_agreement"] = protocol_label_agreement(
+        tape, trajectories, resolved_priors)
+    out["stabilisation"] = cohort_stabilisation(
+        tape, trajectories, resolved_priors)
+
+    if risk_scores:
+        fitted = {u: fit_map(t, sign="free") for u, t in trajectories.items()}
+        out["questionnaire_calibration"] = pd.DataFrame(
+            [questionnaire_calibration(risk_scores, fitted)])
+        out["calibration_bins"] = questionnaire_calibration_bins(
+            risk_scores, fitted)
+
     return out
 
 
@@ -220,4 +247,66 @@ def rq3_generation_arch(
         "ranking_agreement": benchmark_fidelity(
             single.groupby("model")[metric].mean().to_dict(),
             multi.groupby("model")[metric].mean().to_dict()),
+    }
+
+
+def rq2_simulator_bias(
+    human_choices_by_user: Dict[str, Sequence[str]],
+    sim_choices_by_user: Dict[str, Dict[str, Sequence[str]]],
+    ranks_by_step_by_user: Dict[str, Dict[int, Dict[str, List[str]]]],
+    covariates: Optional[pd.DataFrame] = None,
+    fidelity: Optional[pd.DataFrame] = None,
+    metric: str = "choice_accuracy",
+) -> Dict[str, pd.DataFrame]:
+    """Systematic simulator bias plus error stratification (spec §5.6)."""
+    from .simulator_bias import stratified_fidelity, systematic_bias
+
+    out: Dict[str, pd.DataFrame] = {}
+    bias_rows = []
+    for harness, by_user in sim_choices_by_user.items():
+        frame = systematic_bias(human_choices_by_user, by_user,
+                                ranks_by_step_by_user)
+        frame.insert(0, "harness", harness)
+        bias_rows.append(frame)
+    out["systematic_bias"] = (pd.concat(bias_rows, ignore_index=True)
+                              if bias_rows else pd.DataFrame())
+
+    if covariates is not None and fidelity is not None:
+        out["stratified_fidelity"] = stratified_fidelity(
+            fidelity, covariates, metric=metric)
+    return out
+
+
+def rq3_dialogue_statistics(
+    single_texts_by_id: Dict[str, str],
+    multi_texts_by_id: Dict[str, str],
+    snapshots_by_id: Optional[Dict[str, Any]] = None,
+) -> pd.DataFrame:
+    """Density, diversity and factuality of the two generation arms (§5.7)."""
+    from .dialogue_stats import arm_comparison
+
+    return arm_comparison(single_texts_by_id, multi_texts_by_id, snapshots_by_id)
+
+
+def rq5_counterfactual(
+    frames_by_intervention: Dict[str, pd.DataFrame],
+    baseline_frame: pd.DataFrame,
+    tape: MarketTape,
+    k: int = 3,
+) -> Dict[str, pd.DataFrame]:
+    """Directional consistency of counterfactual interventions (spec §5.9)."""
+    from .counterfactual_analysis import directional_consistency, intervention_shift
+
+    shifts, consistency = [], []
+    for intervention, frame in frames_by_intervention.items():
+        shift = intervention_shift(baseline_frame, frame, tape, k=k)
+        if not shift.empty:
+            shift.insert(0, "intervention", intervention)
+            shifts.append(shift)
+            consistency.append(directional_consistency(shift, intervention))
+
+    return {
+        "shifts": pd.concat(shifts, ignore_index=True) if shifts else pd.DataFrame(),
+        "consistency": (pd.concat(consistency, ignore_index=True)
+                        if consistency else pd.DataFrame()),
     }

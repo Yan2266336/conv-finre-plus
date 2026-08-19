@@ -240,3 +240,49 @@ def convergence_plot(
     if path:
         save_figure(fig, path)
     return fig
+
+
+def difference_vs_mean_plot(
+    a_scores: Dict[str, float],
+    b_scores: Dict[str, float],
+    a_label: str = "A",
+    b_label: str = "B",
+    path: Optional[str | Path] = None,
+) -> Figure:
+    """Bland-Altman: does one source compress or inflate scores? (spec §5.10)
+
+    Plotting difference against mean separates a constant offset (bias line
+    away from zero) from scale compression (a sloping cloud), which a scatter
+    of one score against the other hides.
+    """
+    models = sorted(set(a_scores) & set(b_scores))
+    if len(models) < 2:
+        raise ValueError("difference_vs_mean_plot needs at least 2 shared models")
+
+    a = np.array([a_scores[m] for m in models], dtype=float)
+    b = np.array([b_scores[m] for m in models], dtype=float)
+    means = (a + b) / 2.0
+    diffs = a - b
+
+    bias = float(np.mean(diffs))
+    sd = float(np.std(diffs, ddof=1)) if diffs.size > 1 else 0.0
+
+    fig, axis = plt.subplots(figsize=(7.5, 5))
+    axis.axhline(0.0, color=ZERO_LINE, linewidth=1, zorder=1)
+    axis.axhline(bias, color=colour_for(1), linewidth=_LINEWIDTH,
+                 linestyle="--", zorder=2, label=f"bias = {bias:+.4f}")
+    for limit in (bias + 1.96 * sd, bias - 1.96 * sd):
+        axis.axhline(limit, color=colour_for(1), linewidth=1,
+                     linestyle=":", alpha=0.7, zorder=2)
+
+    axis.scatter(means, diffs, s=60, color=colour_for(0), zorder=3)
+    for model, x, y in zip(models, means, diffs):
+        axis.annotate(model, (x, y), fontsize=8, color=TEXT_SECONDARY,
+                      xytext=(4, 4), textcoords="offset points")
+
+    _style(axis, f"Mean of {a_label} and {b_label}", f"{a_label} - {b_label}")
+    axis.legend(fontsize=9, frameon=False, labelcolor=TEXT_SECONDARY)
+    fig.tight_layout()
+    if path:
+        save_figure(fig, path)
+    return fig

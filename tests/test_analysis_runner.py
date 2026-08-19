@@ -72,3 +72,24 @@ def test_unknown_rq_is_rejected(tmp_path):
     cfg.rqs = ["rq99"]
     with pytest.raises(ValueError, match="unknown research question"):
         AnalysisRunner(cfg).run()
+
+
+def test_rq1_writes_the_section_5_5_tables(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq1_identification.yaml")
+    cfg.output_dir = str(tmp_path)
+    AnalysisRunner(cfg).run()
+
+    tables = os.path.join(cfg.output_dir, cfg.run_name, "tables")
+    for name in ("rq1_protocol_comparison.csv", "rq1_protocol_label_agreement.csv",
+                 "rq1_stabilisation.csv", "rq1_questionnaire_calibration.csv",
+                 "rq1_calibration_bins.csv"):
+        assert os.path.exists(os.path.join(tables, name)), name
+
+
+def test_rq1_report_states_the_calibration_and_stabilisation(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq1_identification.yaml")
+    cfg.output_dir = str(tmp_path)
+    AnalysisRunner(cfg).run()
+    report = open(os.path.join(cfg.output_dir, cfg.run_name, "report.md")).read()
+    assert "questionnaire" in report.lower()
+    assert "stabilis" in report.lower()
