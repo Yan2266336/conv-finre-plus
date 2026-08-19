@@ -56,17 +56,43 @@ def rq4_recommender_capability(
     gain: str = "exp_k3",
     reference: str = "revealed",
     metric: str = "uNDCG",
+    condition: Optional[str] = None,
 ) -> Dict[str, pd.DataFrame]:
     """How do the evaluated LLMs trade off utility alignment, behavioural
-    imitation, momentum following and downside sensitivity?"""
-    scored = pd.concat(
-        [score_frame(f, gain=gain, reference=reference)
-         for f in frames_by_condition.values()],
-        ignore_index=True,
-    )
+    imitation, momentum following and downside sensitivity?
+
+    RQ4 measures capability under ONE evaluation condition. Pooling several
+    would average a model's with-history and without-history behaviour into a
+    single number and quietly fold RQ5's question into RQ4's answer, so a
+    single condition must be named whenever more than one is supplied.
+    """
+    if condition is None:
+        if len(frames_by_condition) != 1:
+            raise ValueError(
+                f"rq4 needs one condition; got {sorted(frames_by_condition)}. "
+                "Pass condition=... to choose the primary one."
+            )
+        condition = next(iter(frames_by_condition))
+    if condition not in frames_by_condition:
+        raise ValueError(
+            f"condition {condition!r} not among {sorted(frames_by_condition)}")
+
+    from .metrics_rec import available_metrics
+
+    frame = frames_by_condition[condition]
+    scored = score_frame(frame, gain=gain, reference=reference)
+    usable = available_metrics(
+        frame["labels"].iloc[0] if len(frame) else {}, reference=reference)
+    if metric not in usable:
+        raise ValueError(
+            f"metric {metric!r} is not supported by these labels; "
+            f"available: {usable}"
+        )
     return {
+        "condition": condition,
         "scored": scored,
-        "summary": summarise_by_model(scored),
+        "available_metrics": usable,
+        "summary": summarise_by_model(scored, metrics=usable),
         "pairwise": pairwise_model_tests(scored, metric=metric),
     }
 

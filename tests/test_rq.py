@@ -99,8 +99,24 @@ def test_a_format_failing_model_scores_zero_not_missing():
     row = summary[summary["model"] == "gpt2"]
     assert len(row) == 1
     assert float(row["uNDCG_mean"].iloc[0]) == pytest.approx(0.0)
+    assert float(row["MRR_mean"].iloc[0]) == pytest.approx(0.0)
     assert float(row["valid_rate"].iloc[0]) == pytest.approx(0.0)
-    assert float(row["NUR_mean"].iloc[0]) == pytest.approx(1.0)
+    # NUR would also be at its worst value, but these labels cannot support it.
+
+
+def test_invalid_response_takes_the_worst_regret_when_scores_exist():
+    """With per-ticker scores available, a format failure must score worst
+    regret, not a flattering zero."""
+    from conv_finre_plus.analysis.metrics_rec import score_row
+
+    scored = score_row({
+        "final_rank": None, "perm_valid": False,
+        "labels": {"revealed_rank": ["A", "B"],
+                   "revealed_scores": {"A": 1.0, "B": 0.0},
+                   "user_choice": "A", "u_best": 1.0, "u_worst": 0.0},
+    })
+    assert scored["uNDCG"] == 0.0
+    assert scored["NUR"] == 1.0
 
 
 @needs_harness
@@ -174,3 +190,61 @@ def test_rq6_returns_a_gain_curve():
                                        h_values=[5, 10], n_synth=10)
     assert list(table["h"]) == [5, 10]
     assert "mean_gain" in table.columns
+
+
+@needs_harness
+def test_rq4_refuses_to_pool_conditions():
+    """Pooling with-history and without-history would fold RQ5 into RQ4."""
+    frames = {
+        "full": load_results_tree(os.path.join(HARNESS, "conv_finre"), "full"),
+        "onboarding_only": load_results_tree(
+            os.path.join(HARNESS, "conv_finre_nohis"), "onboarding_only"),
+    }
+    with pytest.raises(ValueError, match="rq4 needs one condition"):
+        rq4_recommender_capability(frames, reference="utility")
+
+    picked = rq4_recommender_capability(frames, reference="utility",
+                                        condition="full")
+    assert picked["condition"] == "full"
+    assert len(picked["scored"]) == len(frames["full"])
+
+
+@needs_harness
+def test_rq4_rejects_an_unknown_condition():
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    with pytest.raises(ValueError, match="not among"):
+        rq4_recommender_capability({"full": frame}, reference="utility",
+                                   condition="nope")
+
+
+@needs_harness
+def test_score_dependent_metrics_are_withheld_when_labels_lack_scores():
+    """The published labels carry rankings but no per-ticker scores; NUR and
+    friends must be reported as unavailable, not as a constant zero."""
+    from conv_finre_plus.analysis.metrics_rec import SCORE_DEPENDENT_METRICS
+
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    result = rq4_recommender_capability({"full": frame}, reference="utility")
+    for metric in SCORE_DEPENDENT_METRICS:
+        assert metric not in result["available_metrics"]
+        assert f"{metric}_mean" not in result["summary"].columns
+    assert "uNDCG" in result["available_metrics"]
+
+
+def test_available_metrics_returns_everything_when_scores_are_present():
+    from conv_finre_plus.analysis.metrics_rec import (
+        SCORE_DEPENDENT_METRICS, available_metrics,
+    )
+
+    with_scores = {"revealed_rank": ["A", "B"], "revealed_scores": {"A": 1.0, "B": 0.0}}
+    assert set(SCORE_DEPENDENT_METRICS) <= set(available_metrics(with_scores))
+    without = {"utility_rank": ["A", "B"]}
+    assert not set(SCORE_DEPENDENT_METRICS) & set(available_metrics(without))
+
+
+@needs_harness
+def test_rq4_rejects_a_metric_the_labels_cannot_support():
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    with pytest.raises(ValueError, match="not supported by these labels"):
+        rq4_recommender_capability({"full": frame}, reference="utility",
+                                   metric="NUR")

@@ -139,6 +139,24 @@ _METRIC_KEYS = (
 )
 
 
+# Metrics that need per-ticker utility scores, not just a reference ordering.
+SCORE_DEPENDENT_METRICS = ("NUR", "PUA", "TopK_EU@1", "TopK_EU@3")
+
+
+def available_metrics(labels: Dict[str, Any], reference: str = "revealed") -> List[str]:
+    """Which metrics the given labels can actually support.
+
+    Label sets published before the five-view schema carry rankings but no
+    per-ticker scores. Reporting NUR or PUA off those would emit a constant
+    dressed up as a measurement, so callers filter on this first.
+    """
+    has_scores = bool(
+        labels.get(f"{reference}_scores") or labels.get("utility_scores"))
+    if has_scores:
+        return list(_METRIC_KEYS)
+    return [m for m in _METRIC_KEYS if m not in SCORE_DEPENDENT_METRICS]
+
+
 def score_row(
     row: Dict[str, Any], gain: str = "exp_k3", reference: str = "revealed"
 ) -> Dict[str, float]:

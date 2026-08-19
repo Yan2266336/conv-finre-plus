@@ -1,0 +1,74 @@
+import json
+import os
+
+import pytest
+
+from conv_finre_plus.analysis.runner import AnalysisRunner
+from conv_finre_plus.common.config import load_analysis_config
+
+HARNESS = "/gpfs/radev/home/yw937/inference/FinBen/results"
+needs_harness = pytest.mark.skipif(
+    not os.path.isdir(HARNESS), reason="harness results not available")
+
+
+def test_rq1_config_runs_without_harness_output(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq1_identification.yaml")
+    cfg.output_dir = str(tmp_path)
+    manifest = AnalysisRunner(cfg).run()
+
+    assert "rq1" in manifest["rqs_run"]
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    assert os.path.exists(os.path.join(root, "report.md"))
+    assert os.path.exists(os.path.join(root, "tables", "rq1_cohort_constrained.csv"))
+    assert os.path.exists(os.path.join(root, "figures", "rq1_convergence.png"))
+
+
+def test_rq1_report_states_the_degeneracy_counts(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq1_identification.yaml")
+    cfg.output_dir = str(tmp_path)
+    AnalysisRunner(cfg).run()
+    report = open(os.path.join(cfg.output_dir, cfg.run_name, "report.md")).read()
+    assert "5/10 constrained" in report
+    assert "0/10 sign-free" in report
+
+
+@needs_harness
+def test_rq4_rq5_config_runs_on_real_output(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg.output_dir = str(tmp_path)
+    manifest = AnalysisRunner(cfg).run()
+
+    assert {"rq4", "rq5"} <= set(manifest["rqs_run"])
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    for name in ("rq4_summary.csv", "rq4_pairwise.csv", "rq5_history_ablation.csv"):
+        assert os.path.exists(os.path.join(root, "tables", name)), name
+    assert os.path.exists(os.path.join(root, "figures", "rq4_model_comparison.png"))
+
+
+@needs_harness
+def test_manifest_records_validity_and_the_rq4_condition(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg.output_dir = str(tmp_path)
+    manifest = AnalysisRunner(cfg).run()
+    assert manifest["valid_rate_by_model"]["gpt-5.2"] == pytest.approx(1.0)
+    assert manifest["valid_rate_by_model"]["gpt2"] == pytest.approx(0.0)
+    assert manifest["rq4_condition"] == "full"
+
+
+@needs_harness
+def test_report_flags_metrics_the_labels_cannot_support(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg.output_dir = str(tmp_path)
+    manifest = AnalysisRunner(cfg).run()
+    assert set(manifest["unavailable_metrics"]) == {
+        "NUR", "PUA", "TopK_EU@1", "TopK_EU@3"}
+    report = open(os.path.join(cfg.output_dir, cfg.run_name, "report.md")).read()
+    assert "not reported" in report
+
+
+def test_unknown_rq_is_rejected(tmp_path):
+    cfg = load_analysis_config("configs/analysis/rq1_identification.yaml")
+    cfg.output_dir = str(tmp_path)
+    cfg.rqs = ["rq99"]
+    with pytest.raises(ValueError, match="unknown research question"):
+        AnalysisRunner(cfg).run()

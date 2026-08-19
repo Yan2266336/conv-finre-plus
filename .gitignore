@@ -19,3 +19,6 @@ results/
 
 # OS
 .DS_Store
+
+# Analysis outputs
+results/
