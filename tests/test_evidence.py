@@ -56,14 +56,31 @@ def test_profile_interpreter_sees_only_the_profile():
 
 
 def test_user_realizer_in_realization_mode_gets_the_recorded_choice():
+    """As a company name: the model echoes the form it is shown, so handing it
+    a symbol here puts symbols into prose that should sound spoken."""
     bundle = for_user_realizer(_ctx(), step=3, mode="realization")
-    assert bundle.payload["recorded_choice"] == "AMZN"
+    assert bundle.payload["recorded_choice"] == "Amazon"
+
+
+def test_no_role_is_shown_a_bare_ticker_symbol():
+    import json
+    import re
+
+    ctx = _ctx()
+    pattern = re.compile(r'"(AMZN|TSLA)"')
+    for bundle in (for_advisors(ctx, 3),
+                   for_market_narrator(ctx, 3),
+                   for_user_realizer(ctx, 3, "realization")):
+        rendered = json.dumps(bundle.payload, default=str)
+        keys_only = re.sub(r'"(AMZN|TSLA)":', '"":', rendered)
+        assert not pattern.search(keys_only), bundle.role
 
 
 def test_user_realizer_in_simulation_mode_hides_current_and_future_choices():
     bundle = for_user_realizer(_ctx(), step=3, mode="simulation")
     assert "recorded_choice" not in bundle.payload
     assert sorted(bundle.payload["past_choices"]) == [1, 2]
+    assert set(bundle.payload["past_choices"].values()) == {"Amazon", "Tesla"}
 
 
 def test_user_realizer_never_sees_preference():

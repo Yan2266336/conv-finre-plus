@@ -12,7 +12,7 @@ run_name: pipeline_smoke
 output_dir: results
 market_json_path: data/market/multi_assets_20251017.json
 trajectories_dir: data/trajectories
-questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
 
 harness_roots:
   full: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre

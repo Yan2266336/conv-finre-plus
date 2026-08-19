@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Protocol
 
-from ..common.cache import ContentCache
+from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
 from ..common.schemas import (
     AdvisorPanel,
@@ -75,6 +75,10 @@ class MultiAgentPipeline:
                 {
                     "role": role,
                     "evidence": bundle.hash,
+                    # The prompt is part of what produced the text, so editing
+                    # it must invalidate the cache instead of silently
+                    # replaying generations made under the old wording.
+                    "system": content_hash(system),
                     "model": getattr(backend, "model", "unknown"),
                     "salt": salt,
                 },

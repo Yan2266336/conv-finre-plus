@@ -17,6 +17,8 @@ from typing import Any, Dict, List
 from ..common.config import GenerationRunConfig
 from ..common.market import build_tape_from_raw_json
 from ..common.questionnaire import load_questionnaire, normalize_name
+from ..common.tickers import unknown_tickers
+from ..common.trajectory_files import participant_name
 
 
 @dataclass
@@ -65,6 +67,15 @@ def preflight(cfg: GenerationRunConfig) -> PreflightReport:
     report.tape_tickers = list(tape.tickers)
     report.tape_steps = tape.n_steps
 
+    # Dialogue names companies, not symbols. A ticker with no name on file
+    # would appear as a bare symbol in prose that is meant to sound spoken.
+    missing_names = unknown_tickers(tape.tickers)
+    if missing_names:
+        report.problems.append(
+            f"no company name on file for {missing_names}; add them to "
+            f"common.tickers.COMPANY_ALIASES or the dialogue will use bare "
+            f"symbols for those assets")
+
     frame = load_questionnaire(cfg.questionnaire_path)
     if "Name" not in frame.columns:
         report.problems.append("questionnaire has no 'Name' column")
@@ -75,12 +86,13 @@ def preflight(cfg: GenerationRunConfig) -> PreflightReport:
     by_name: Dict[str, str] = {}
     for path in sorted(glob.glob(os.path.join(cfg.trajectories_dir,
                                               "run_summary_*.json"))):
-        base = os.path.basename(path)
-        if " - " not in base:
+        name = participant_name(path)
+        if name is None:
             report.problems.append(
-                f"trajectory filename has no ' - <name>' suffix: {base}")
+                f"cannot read a participant name from filename: "
+                f"{os.path.basename(path)}")
             continue
-        by_name[normalize_name(base.rsplit(" - ", 1)[-1].removesuffix(".json"))] = path
+        by_name[normalize_name(name)] = path
     report.n_trajectory_files = len(by_name)
 
     matched = set(names) & set(by_name)

@@ -17,9 +17,14 @@ def cfg():
 
 
 def test_the_shipped_data_passes(cfg):
+    """Assert the invariant, not the cohort size: the number of participants
+    grows as data arrives, but every questionnaire row must keep a trajectory
+    and vice versa."""
     report = preflight(cfg)
     assert report.ok, report.render()
-    assert report.n_matched == report.n_questionnaire_rows == 10
+    assert report.n_matched == report.n_questionnaire_rows
+    assert report.n_matched == report.n_trajectory_files
+    assert report.n_matched > 0
     assert report.tape_steps == 23
 
 
@@ -31,7 +36,8 @@ def test_an_unmatched_trajectory_is_reported(cfg, tmp_path):
     """At 50 participants a silently skipped one is invisible; it must not be."""
     staged = tmp_path / "trajectories"
     shutil.copytree(cfg.trajectories_dir, staged)
-    (staged / "run_summary_2099-01-01_deadbeef - Nobody Here.json").write_text(
+    (staged / "run_summary_2099-01-01_deadbeef-0000-4000-8000-000000000000"
+              " - Nobody Here.json").write_text(
         json.dumps({"selections": [{"step": 1, "asset": "AMZN"}]}), encoding="utf-8")
 
     cfg.trajectories_dir = str(staged)
@@ -39,6 +45,20 @@ def test_an_unmatched_trajectory_is_reported(cfg, tmp_path):
     assert not report.ok
     assert "Nobody Here" in " ".join(report.unmatched_trajectories)
     assert any("no matching questionnaire row" in p for p in report.problems)
+
+
+def test_an_oddly_separated_filename_still_matches(cfg, tmp_path):
+    """One file in the 42-participant set reads '<uuid>-Name' instead of
+    '<uuid> - Name'; anchoring on the uuid keeps that participant."""
+    from conv_finre_plus.common.trajectory_files import participant_name
+
+    assert participant_name(
+        "run_summary_2026-06-23_280cee19-823e-4776-a207-d0dadddc94ea-Bin Xia.json"
+    ) == "Bin Xia"
+    assert participant_name(
+        "run_summary_2026-01-14_cded4761-9320-4fd5-9f3d-324bf15e4495 - Yan Wang.json"
+    ) == "Yan Wang"
+    assert participant_name("run_summary_not_a_uuid - X.json") is None
 
 
 def test_a_short_trajectory_is_reported(cfg, tmp_path):

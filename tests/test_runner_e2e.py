@@ -55,7 +55,7 @@ def test_realization_choices_equal_the_human_trajectory(tmp_path):
 def test_output_files_are_written_and_reloadable(tmp_path):
     cfg = _cfg(tmp_path)
     GenerationRunner(cfg).run(limit=1)
-    root = Path(cfg.output_dir) / cfg.run_name
+    root = Path(cfg.output_dir) / cfg.arch / cfg.run_name
     manifest = json.loads((root / "run_manifest.json").read_text())
     assert manifest["run_name"] == cfg.run_name
     assert manifest["records"]
@@ -90,3 +90,45 @@ def test_unknown_arch_raises(tmp_path):
     cfg.arch = "duo_agent"
     with pytest.raises(ValueError, match="unknown arch"):
         GenerationRunner(cfg)
+
+
+def test_the_architecture_is_a_directory_level(tmp_path):
+    """The two arms are a paired experiment; their outputs must not be
+    mistaken for one another when someone opens the folder later."""
+    multi = _cfg(tmp_path, "mock_multi_agent")
+    single = _cfg(tmp_path, "mock_single_agent")
+    single.output_dir = multi.output_dir
+
+    GenerationRunner(multi).run(limit=1)
+    GenerationRunner(single).run(limit=1)
+
+    assert (Path(multi.output_dir) / "multi_agent" / multi.run_name).is_dir()
+    assert (Path(single.output_dir) / "single_agent" / single.run_name).is_dir()
+
+
+def test_run_config_txt_records_the_models_used(tmp_path):
+    cfg = _cfg(tmp_path)
+    GenerationRunner(cfg).run(limit=1)
+
+    text = (Path(cfg.output_dir) / cfg.arch / cfg.run_name
+            / "RUN_CONFIG.txt").read_text(encoding="utf-8")
+    assert cfg.run_name in text
+    assert cfg.arch in text and cfg.mode in text
+    for role in cfg.backends:
+        assert role in text
+    assert "preference protocol" in text
+    assert "market tape" in text
+    assert "llm calls" in text
+
+
+def test_run_config_txt_does_not_leak_secrets(tmp_path):
+    """It is a record of how the batch was made, not of how to authenticate."""
+    cfg = _cfg(tmp_path)
+    cfg.backends["advisors"] = {"provider": "mock", "model": "mock",
+                                "api_key": "sk-super-secret-value"}
+    GenerationRunner(cfg).run(limit=1)
+
+    text = (Path(cfg.output_dir) / cfg.arch / cfg.run_name
+            / "RUN_CONFIG.txt").read_text(encoding="utf-8")
+    assert "sk-super-secret-value" not in text
+    assert "api_key" not in text

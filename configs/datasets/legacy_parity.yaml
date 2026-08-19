@@ -1,5 +1,5 @@
 run_name: legacy_parity
-questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
 market_json_path: data/market/multi_assets_20251017.json
 legacy_user_conversation_dir: ../user_conversation
 output_dir: outputs/cfp_datasets

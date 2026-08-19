@@ -54,6 +54,10 @@ _ORDINAL_KEYWORDS: Dict[str, List[str]] = {
     ],
     "emergency_fund": [
         "less than 1",
+        # The 42-participant survey offers a coarser "Less than 3 months"
+        # option that the 10-participant pilot did not; it spans the
+        # "less than 1" and "1-3" bands, so it sits with the latter.
+        "less than 3",
         "1-3 month",
         "3-6 month",
         "6-12 month",

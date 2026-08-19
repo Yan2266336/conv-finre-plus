@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional
 
-from ..common.cache import ContentCache
+from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
 from ..common.schemas import (
     AdvisorPanel,
@@ -22,17 +22,21 @@ from . import evidence as ev
 from . import roles
 from .pipeline_multi import LLMBackend
 
-_SYSTEM = (
-    "You simulate one step of a longitudinal financial advisory conversation. "
-    "Produce a three-advisor panel and the investor's reply in a single answer. "
-    "Advisor 1 (Rational Utility) argues for the most balanced risk-adjusted "
-    "choice, Advisor 2 (Market Momentum) for the strongest recent trend, "
-    "Advisor 3 (Risk Sensitivity) for capital preservation. "
-    + roles._NO_LEAK +
-    "Return exactly four lines prefixed 'utility:', 'momentum:', 'risk:', "
-    "'user:'. Each advisor names one ticker in parentheses. "
-    "Plain text only, no JSON, no markdown fences."
-)
+def _system_for(mode: str) -> str:
+    """The decision instruction depends on the mode, so the prompt does too."""
+    return (
+        "You simulate one step of a longitudinal financial advisory conversation. "
+        "Produce a three-advisor panel and the investor's reply in a single answer. "
+        "Advisor 1 (Rational Utility) argues for the most balanced risk-adjusted "
+        "choice, Advisor 2 (Market Momentum) for the strongest recent trend, "
+        "Advisor 3 (Risk Sensitivity) for capital preservation. "
+        + roles._NO_LEAK
+        + "Each of the three advisor lines names its one asset by COMPANY NAME "
+        "rather than ticker symbol -- this is spoken advice, not a terminal. "
+        + roles.decision_instruction(mode)
+        + "Return exactly four lines prefixed 'utility:', 'momentum:', 'risk:', "
+        "'user:'. Plain text only, no JSON, no markdown fences."
+    )
 
 
 class SingleAgentPipeline:
@@ -58,6 +62,10 @@ class SingleAgentPipeline:
                 {
                     "role": "single_agent",
                     "evidence": bundle.hash,
+                    # The prompt is part of what produced the text, so editing
+                    # it must invalidate the cache instead of silently
+                    # replaying generations made under the old wording.
+                    "system": content_hash(system),
                     "model": getattr(self.backend, "model", "unknown"),
                     "salt": salt,
                 },
@@ -99,7 +107,7 @@ class SingleAgentPipeline:
         )
 
         text = roles.strip_fences(
-            self._call(_SYSTEM, bundle, provenance, salt=f"step{step}")
+            self._call(_system_for(mode), bundle, provenance, salt=f"step{step}")
         )
         panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
 

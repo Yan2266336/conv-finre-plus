@@ -48,7 +48,8 @@ def main() -> None:
 
     runner = GenerationRunner(cfg)
     convs = runner.run(limit=args.limit, user_name=args.user_name)
-    print(f"generated {len(convs)} conversations -> {cfg.output_dir}/{cfg.run_name}")
+    print(f"generated {len(convs)} conversations -> "
+          f"{cfg.output_dir}/{cfg.arch}/{cfg.run_name}")
     print(f"cache: {runner.cache.stats()}")
 
 

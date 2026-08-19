@@ -16,6 +16,7 @@ from ..common.market import build_tape_from_raw_json
 from ..common.preference import build_trajectory
 from . import figures
 from ..common.preference import fit_loo_population_priors
+from ..common.trajectory_files import participant_name
 from .loaders import load_results_tree
 from .signal_dependence import personalisation_curve
 from .rq import (
@@ -52,7 +53,9 @@ def _load_trajectories(cfg: AnalysisRunConfig):
     tape = build_tape_from_raw_json(cfg.market_json_path, n_steps=cfg.max_steps)
     trajectories = {}
     for path in sorted(Path(cfg.trajectories_dir).glob("run_summary_*.json")):
-        name = path.name.rsplit(" - ", 1)[-1].removesuffix(".json")
+        name = participant_name(path.name)
+        if name is None:
+            continue
         summary = json.loads(path.read_text(encoding="utf-8"))
         trajectories[name] = build_trajectory(
             tape, summary["selections"], tape.tickers)

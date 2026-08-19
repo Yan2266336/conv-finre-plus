@@ -66,7 +66,8 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "strongest recent trend. Advisor 3 (Risk Sensitivity) argues for capital "
         "preservation. " + _NO_LEAK +
         "Translate quantitative evidence into natural financial advice. "
-        "Each advisor must name exactly one ticker in parentheses. "
+        "Each advisor names exactly one asset, by COMPANY NAME rather than "
+        "ticker symbol -- this is spoken advice, not a trading terminal. "
         "Return exactly three lines, prefixed 'utility:', 'momentum:', 'risk:'. "
         "Plain text only, no JSON, no markdown fences."
     ),
@@ -74,8 +75,9 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "You are the investor in a longitudinal advisory conversation. "
         "Your reasoning can be subjective, emotional, pragmatic, or inconsistent. "
         "You must stay consistent with your recorded behaviour and profile. "
+        "Vary your wording between steps; do not reuse the same sentence frame. "
         + _NO_LEAK +
-        "Return plain text only, 1 to 2 sentences, naming the ticker you choose."
+        "Return plain text only, 1 to 2 sentences."
     ),
     "consistency_critic": (
         "You audit a draft advisory turn against its source evidence. "
@@ -94,6 +96,43 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "No markdown fences."
     ),
 }
+
+# The decision instruction differs by mode and is load-bearing. In realization
+# the choice already happened and the model's only job is to voice it; without
+# saying so the model hedges ("I'll weigh these options") and names whatever
+# ticker the advisors pushed, leaving the text contradicting the label.
+REALIZATION_DECISION = (
+    "The investor has ALREADY made this decision. Your job is only to voice it. "
+    "The user line MUST commit to the ticker given as 'recorded_choice' -- write "
+    "the ticker symbol itself, not the company name, exactly once and in plain "
+    "prose, and treat it as settled rather than as something "
+    "still under consideration. Do not hedge, do not defer, do not say you will "
+    "think about it. Do not repeat the ticker in parentheses; that formatting "
+    "belongs to the advisors, not to the investor. If the choice differs from "
+    "what the advisors recommended, give a short human reason for overriding "
+    "them. "
+    "Write the way this particular person would in the moment -- their history "
+    "is in the evidence, so react to what just happened rather than restating a "
+    "standing rationale. Never open with the same words as your previous turns; "
+    "in particular do not begin every turn with 'I've decided to go with'. "
+)
+
+SIMULATION_DECISION = (
+    "Decide which single stock to buy this step, as this person would decide "
+    "given their profile and their own past choices -- not as an optimal agent "
+    "would. The user line MUST commit to exactly one asset, referred to by "
+    "company name rather than ticker symbol. "
+)
+
+
+def decision_instruction(mode: str) -> str:
+    if mode == "realization":
+        return REALIZATION_DECISION
+    if mode == "simulation":
+        return SIMULATION_DECISION
+    raise ValueError(
+        f"unknown mode {mode!r}; expected 'realization' or 'simulation'")
+
 
 ONBOARDING_SYSTEM = (
     "Simulate a four-line onboarding interview between a financial advisor and "
@@ -124,10 +163,15 @@ def strip_fences(text: Optional[str]) -> str:
 
 
 def extract_ticker(text: str, candidates: List[str]) -> Optional[str]:
-    upper = strip_fences(text).upper()
-    pattern = r"\b(" + "|".join(re.escape(c) for c in candidates) + r")\b"
-    hits = re.findall(pattern, upper)
-    return hits[-1] if hits else None
+    """The asset the text commits to, given by symbol OR company name.
+
+    Dialogue says "Amazon", not "AMZN". Matching symbols only would return None
+    for every such turn, and in simulation mode that silently becomes "no
+    choice" and falls back to the top of the ranking.
+    """
+    from ..common.tickers import resolve_asset
+
+    return resolve_asset(strip_fences(text), candidates)
 
 
 def parse_advisor_panel(text: str, candidates: List[str]) -> Dict[str, Dict[str, str]]:

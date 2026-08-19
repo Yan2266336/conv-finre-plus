@@ -55,12 +55,17 @@ def market_factuality(
 def action_consistency(
     user_msg: str, recorded_choice: str, candidates: Sequence[str]
 ) -> float:
-    upper = (user_msg or "").upper()
-    pattern = r"\b(" + "|".join(re.escape(c.upper()) for c in candidates) + r")\b"
-    hits = re.findall(pattern, upper)
-    if not hits:
+    """Does the turn commit to the asset that was actually recorded?
+
+    Accepts company names as well as symbols: the dialogue is written the way
+    people speak, so a symbol-only check would score every correct turn zero.
+    """
+    from ..common.tickers import resolve_asset
+
+    chosen = resolve_asset(user_msg or "", candidates)
+    if chosen is None:
         return 0.0
-    return 1.0 if hits[-1] == (recorded_choice or "").upper() else 0.0
+    return 1.0 if chosen == (recorded_choice or "").upper() else 0.0
 
 
 def profile_faithfulness(text: str, profile_terms: Sequence[str]) -> float:

@@ -1,5 +1,5 @@
 run_name: uploaded_data_mock_run
-questionnaire_excel_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+questionnaire_excel_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
 summaries_dir: data/trajectories
 output_dir: outputs/
 stock_json_path: data/market/multi_assets_20251017.json

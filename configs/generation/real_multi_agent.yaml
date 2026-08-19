@@ -4,7 +4,7 @@
 #
 # Secrets come from .env (gitignored). Never inline a key here.
 run_name: real_multi_agent
-questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
 trajectories_dir: data/trajectories
 market_json_path: data/market/multi_assets_20251017.json
 output_dir: outputs/cfp

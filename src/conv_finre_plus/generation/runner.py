@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+from datetime import datetime
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -13,7 +14,9 @@ from ..common.config import GenerationRunConfig
 from ..common.market import build_tape_from_raw_json
 from ..common.preference import build_trajectory, estimate_preference, fit_map
 from ..common.questionnaire import load_questionnaire, normalize_name, profile_dict
+from ..common.trajectory_files import discover_trajectories
 from ..common.references import build_reference_views
+from ..common.tickers import company_name
 from ..common.schemas import Conversation, GenerationInfo, MarketInfo, SourceInfo
 from .evidence import GenerationContext
 from .pipeline_multi import MultiAgentPipeline
@@ -123,13 +126,7 @@ class UserCase:
 
 
 def _discover_trajectories(directory: str) -> Dict[str, str]:
-    mapping: Dict[str, str] = {}
-    for path in sorted(glob.glob(os.path.join(directory, "run_summary_*.json"))):
-        base = os.path.basename(path)
-        if " - " in base:
-            person = base.rsplit(" - ", 1)[-1].removesuffix(".json")
-            mapping[normalize_name(person)] = path
-    return mapping
+    return discover_trajectories(directory)
 
 
 def build_contexts(
@@ -215,9 +212,13 @@ class GenerationRunner:
         if limit is not None:
             pairs = pairs[:limit]
 
-        root = Path(cfg.output_dir) / cfg.run_name
+        # The architecture is a directory level, not just part of a name: the
+        # two arms are a paired experiment and their outputs must never be
+        # mistaken for each other.
+        root = Path(cfg.output_dir) / cfg.arch / cfg.run_name
         root.mkdir(parents=True, exist_ok=True)
         fingerprint = content_hash(cfg.model_dump())
+        started_at = datetime.now().astimezone()
 
         conversations: List[Conversation] = []
         records: List[Dict[str, str]] = []
@@ -245,7 +246,8 @@ class GenerationRunner:
                         "step": step,
                         "date": tape.date_of(step),
                         "user_message": record.user_turn.msg,
-                        "chosen_asset": record.user_turn.choice,
+                        # By name, like everything else the roles are shown.
+                        "chosen_asset": company_name(record.user_turn.choice),
                     }
                 )
 
@@ -282,4 +284,74 @@ class GenerationRunner:
             ),
             encoding="utf-8",
         )
+        (root / "RUN_CONFIG.txt").write_text(
+            self._describe_run(cfg, tape, conversations, started_at, fingerprint),
+            encoding="utf-8",
+        )
         return conversations
+
+    def _describe_run(self, cfg, tape, conversations, started_at, fingerprint) -> str:
+        """Human-readable record of what produced this batch.
+
+        The manifest is for machines; this is for whoever opens the folder in
+        six months and needs to know which models wrote these conversations
+        without reconstructing it from a config that may since have changed.
+        """
+        finished_at = datetime.now().astimezone()
+        lines = [
+            "Conv-FinRe+ generation run",
+            "=" * 60,
+            f"run name          : {cfg.run_name}",
+            f"architecture      : {cfg.arch}",
+            f"mode              : {cfg.mode}",
+            f"started           : {started_at.isoformat(timespec='seconds')}",
+            f"finished          : {finished_at.isoformat(timespec='seconds')}",
+            f"duration          : {finished_at - started_at}",
+            f"config fingerprint: {fingerprint}",
+            "",
+            "Models",
+            "-" * 60,
+        ]
+        for role in sorted(cfg.backends):
+            spec = cfg.backends[role] or {}
+            provider = spec.get("provider", "mock")
+            lines.append(f"{role:<20} {provider}/{spec.get('model', 'mock')}")
+            generation = spec.get("generation") or {}
+            for key in sorted(generation):
+                lines.append(f"{'':20}   {key} = {generation[key]}")
+            if spec.get("base_url"):
+                lines.append(f"{'':20}   base_url = {spec['base_url']}")
+
+        choice_sources = sorted({s.user_turn.choice_source
+                                 for c in conversations for s in c.steps})
+        lines += [
+            "",
+            "Benchmark settings",
+            "-" * 60,
+            f"preference protocol : {cfg.pref_protocol}",
+            f"preference sign     : {cfg.pref_sign}",
+            f"utility model       : {cfg.utility_model}",
+            f"steps per user      : {cfg.max_steps}",
+            f"max regenerations   : {cfg.max_regenerations}",
+            "",
+            "Data",
+            "-" * 60,
+            f"questionnaire : {cfg.questionnaire_path}",
+            f"trajectories  : {cfg.trajectories_dir}",
+            f"market        : {cfg.market_json_path}",
+            f"market tape   : {tape.tape_id} "
+            f"({tape.n_steps} steps, {len(tape.tickers)} assets)",
+            f"assets        : {', '.join(company_name(t) for t in tape.tickers)}",
+            "",
+            "Output",
+            "-" * 60,
+            f"participants  : {len(conversations)}",
+            f"steps written : {sum(len(c.steps) for c in conversations)}",
+            f"choice source : {', '.join(choice_sources)}",
+            f"llm calls     : {self.cache.stats()['misses']} "
+            f"(cache hits {self.cache.stats()['hits']})",
+            "",
+            "Secrets are read from .env and are deliberately not recorded here.",
+            "",
+        ]
+        return "\n".join(lines)
