@@ -286,3 +286,81 @@ def difference_vs_mean_plot(
     if path:
         save_figure(fig, path)
     return fig
+
+
+def signal_dependence_plot(
+    dependence: pd.DataFrame,
+    control_models: Sequence[str] = ("oracle_reference", "pure_momentum", "random"),
+    path: Optional[str | Path] = None,
+) -> Figure:
+    """Slope of each model's score on the reference-vs-momentum agreement.
+
+    A dot-and-interval plot rather than eleven overlapping regression lines:
+    the quantity of interest is one number per model with its uncertainty, and
+    the synthetic controls are what make it readable. Colour marks control vs
+    evaluated model -- an entity distinction, not a rank.
+    """
+    frame = dependence.sort_values("slope").reset_index(drop=True)
+    controls = set(control_models)
+
+    fig, axis = plt.subplots(figsize=(8.5, 0.42 * len(frame) + 2))
+    axis.axvline(0.0, color=ZERO_LINE, linewidth=1, zorder=1)
+
+    positions = np.arange(len(frame))
+    for position, row in zip(positions, frame.itertuples()):
+        is_control = row.model in controls
+        colour = colour_for(1) if is_control else colour_for(0)
+        axis.plot([row.slope_lo, row.slope_hi], [position, position],
+                  color=colour, linewidth=_LINEWIDTH, alpha=0.8, zorder=2)
+        axis.scatter([row.slope], [position], s=70, color=colour,
+                     marker="D" if is_control else "o", zorder=3)
+
+    axis.set_yticks(positions)
+    axis.set_yticklabels(frame["model"], fontsize=9, color=TEXT_PRIMARY)
+    _style(axis, "Slope of score on reference-vs-momentum agreement", "")
+    axis.grid(axis="x", linestyle="--", linewidth=0.5, alpha=0.4, color=GRID_COLOR)
+
+    handles = [
+        plt.Line2D([], [], color=colour_for(0), marker="o", linestyle="-",
+                   linewidth=_LINEWIDTH, label="evaluated model"),
+        plt.Line2D([], [], color=colour_for(1), marker="D", linestyle="-",
+                   linewidth=_LINEWIDTH, label="synthetic control"),
+    ]
+    axis.legend(handles=handles, fontsize=9, frameon=False,
+                labelcolor=TEXT_SECONDARY, loc="lower right")
+    fig.tight_layout()
+    if path:
+        save_figure(fig, path)
+    return fig
+
+
+def personalisation_curve_plot(
+    curve: pd.DataFrame, path: Optional[str | Path] = None
+) -> Figure:
+    """Cross-user label agreement against accumulated behavioural evidence.
+
+    Two panels rather than two y-axes: agreement on top, parameter spread below.
+    """
+    fig, (top, bottom) = plt.subplots(
+        2, 1, figsize=(8.5, 6.5), sharex=True, gridspec_kw={"hspace": 0.15})
+
+    frame = curve.sort_values("step")
+    top.plot(frame["step"], frame["cross_user_tau"], marker="o",
+             markersize=_MARKERSIZE, linewidth=_LINEWIDTH, color=colour_for(0))
+    top.axhline(1.0, color=ZERO_LINE, linewidth=1, linestyle=":",
+                label="identical labels across users")
+
+    bottom.plot(frame["step"], frame["lambda_spread"], marker="o",
+                markersize=_MARKERSIZE, linewidth=_LINEWIDTH,
+                color=colour_for(1), label=r"$\lambda$ spread")
+    bottom.plot(frame["step"], frame["gamma_spread"], marker="s",
+                markersize=_MARKERSIZE, linewidth=_LINEWIDTH,
+                color=colour_for(2), label=r"$\gamma$ spread")
+
+    _style(top, "", r"Cross-user Kendall $\tau$")
+    _style(bottom, "Decision step $t$", "Parameter spread across users")
+    top.legend(fontsize=9, frameon=False, labelcolor=TEXT_SECONDARY)
+    bottom.legend(fontsize=9, frameon=False, labelcolor=TEXT_SECONDARY)
+    if path:
+        save_figure(fig, path)
+    return fig

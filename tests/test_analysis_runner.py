@@ -93,3 +93,38 @@ def test_rq1_report_states_the_calibration_and_stabilisation(tmp_path):
     report = open(os.path.join(cfg.output_dir, cfg.run_name, "report.md")).read()
     assert "questionnaire" in report.lower()
     assert "stabilis" in report.lower()
+
+
+@needs_harness
+def test_signal_dependence_config_runs_and_maps_ids(tmp_path):
+    cfg = load_analysis_config("configs/analysis/signal_dependence.yaml")
+    cfg.output_dir = str(tmp_path)
+    manifest = AnalysisRunner(cfg).run()
+
+    assert "signal_dependence" in manifest["rqs_run"]
+    # every participant must map onto a harness user id, or evaluated models
+    # would silently drop out of the join
+    assert manifest["id_map_coverage"] == "10/10"
+
+    root = os.path.join(cfg.output_dir, cfg.run_name)
+    for name in ("signal_dependence.csv", "signal_agreement.csv",
+                 "signal_market_profile.csv", "signal_personalisation_curve.csv"):
+        assert os.path.exists(os.path.join(root, "tables", name)), name
+    for name in ("signal_dependence.png", "personalisation_curve.png"):
+        assert os.path.exists(os.path.join(root, "figures", name)), name
+
+
+@needs_harness
+def test_signal_dependence_report_flags_the_momentum_control(tmp_path):
+    """The synthetic momentum chaser must be caught by its own diagnostic."""
+    cfg = load_analysis_config("configs/analysis/signal_dependence.yaml")
+    cfg.output_dir = str(tmp_path)
+    AnalysisRunner(cfg).run()
+
+    import pandas as pd
+    frame = pd.read_csv(os.path.join(cfg.output_dir, cfg.run_name,
+                                     "tables", "signal_dependence.csv"))
+    control = frame[frame["model"] == "pure_momentum"].iloc[0]
+    assert bool(control["depends_on_momentum"])
+    oracle = frame[frame["model"] == "oracle_reference"].iloc[0]
+    assert not bool(oracle["depends_on_momentum"])

@@ -142,19 +142,25 @@ _METRIC_KEYS = (
 # Metrics that need per-ticker utility scores, not just a reference ordering.
 SCORE_DEPENDENT_METRICS = ("NUR", "PUA", "TopK_EU@1", "TopK_EU@3")
 
+# Metrics that need a recorded human choice. A market-replay window has no
+# human in it, so these are undefined there -- not zero.
+CHOICE_DEPENDENT_METRICS = ("MRR", "HR@1", "HR@3")
+
 
 def available_metrics(labels: Dict[str, Any], reference: str = "revealed") -> List[str]:
     """Which metrics the given labels can actually support.
 
-    Label sets published before the five-view schema carry rankings but no
-    per-ticker scores. Reporting NUR or PUA off those would emit a constant
+    Two things can be missing. Label sets published before the five-view schema
+    carry rankings but no per-ticker scores. Replay windows carry snapshots but
+    no human choice. Reporting NUR or MRR off either would emit a constant
     dressed up as a measurement, so callers filter on this first.
     """
-    has_scores = bool(
-        labels.get(f"{reference}_scores") or labels.get("utility_scores"))
-    if has_scores:
-        return list(_METRIC_KEYS)
-    return [m for m in _METRIC_KEYS if m not in SCORE_DEPENDENT_METRICS]
+    usable = list(_METRIC_KEYS)
+    if not (labels.get(f"{reference}_scores") or labels.get("utility_scores")):
+        usable = [m for m in usable if m not in SCORE_DEPENDENT_METRICS]
+    if not labels.get("user_choice"):
+        usable = [m for m in usable if m not in CHOICE_DEPENDENT_METRICS]
+    return usable
 
 
 def score_row(

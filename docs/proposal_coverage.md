@@ -8,7 +8,7 @@
 - **已实现（待数据）** —— 代码 + 单元测试完成，运行需要尚未产生的数据
 - **未实现** —— 尚未动工
 
-最后更新：2026-08-19（阶段四结束，494 个测试全绿）
+最后更新：2026-08-19（信号依赖性分析接入 runner）
 
 ---
 
@@ -99,6 +99,7 @@
 |---|---|---|
 | Table 4 的 8 种 history 条件 | 已实现 | `datasets/history.py` |
 | 每个条件同时报效用对齐与行为恢复 | 已实现 | `analysis/rq.py:rq5_history_ablation`（`metric` 参数切换） |
+| 个性化随行为证据涌现 | 已实现 | `analysis/signal_dependence.py:personalisation_curve` |
 
 ## §5.9 反事实偏好干预
 
@@ -127,13 +128,26 @@
 | Gain(h,s,z)（式 6） | 已实现（待数据） | `analysis/augmentation.py:augmentation_gain` |
 | 完整增强曲线 | 已实现（待数据） | `analysis/figures.py:augmentation_curve` |
 
-## §5.12 市场 regime 稳健性
+## §4.2 / §5.12 市场信号依赖性与 regime 稳健性
+
+proposal 关心的机制是：**趋势市中 y_util 与 y_mom 高度相关，模型只要追涨就能拿到高的效用对齐分**。
+这个问题不必靠切分 regime 来回答 —— 只要参考视图与动量视图的一致度有变异即可，
+而单一窗口内部就有（实测跨 23 步从 0.102 变到 0.720）。因此拆成两块：
 
 | 条目 | 状态 | 位置 |
 |---|---|---|
-| 多 regime 重放 | **未实现** | 需长历史行情数据；`Condition.regime` 字段已就位 |
-| 各 regime 内 corr(y_util, y_mom) | **未实现** | 同上 |
+| 每步 corr(参考视图, 动量) | 已实现 | `analysis/signal_dependence.py:utility_momentum_agreement` |
+| 每步市场特征剖面 | 已实现 | `analysis/signal_dependence.py:step_market_profile` |
+| **模型分数对该一致度的依赖检验**（斜率 + user-clustered CI） | 已实现 | `analysis/signal_dependence.py:signal_dependence` |
+| 合成参照排序器（完美跟随 / 纯动量 / 纯安全 / 随机） | 已实现 | `analysis/signal_dependence.py:reference_ranker_scores` |
+| 个性化随证据涌现的曲线 | 已实现 | `analysis/signal_dependence.py:personalisation_curve` |
+| RQ 编排入口与图表 | 已实现 | `analysis/rq.py:robustness_signal_dependence`、`figures.signal_dependence_plot`、`figures.personalisation_curve_plot` |
+| 多 regime 重放 | **未实现** | 需长历史行情数据。**注意**：replay 只能配 `onboarding_only` 历史（step 对话含 164 处股票代码，与新窗口自相矛盾），且没有真人选择故无行为恢复指标 |
 | Model × Regime / Simulator × Regime 交互 | **未实现** | 同上；`stats.mixed_effects_or_fallback` 已可用 |
+
+**为什么单窗口分析是有效的**：合成控制组把量表锚住了 —— 完美跟随者斜率为 0，
+纯动量追涨者斜率显著为正。真实模型落在两者之间的位置就是可读的诊断，
+而且这是 `mean` 列看不出来的（平均分相同的两个模型可以有完全不同的动量依赖）。
 
 ## §5.13 效用模型稳健性
 
@@ -167,7 +181,9 @@
 
 ## 仍未实现的清单
 
-1. **§4.2 / §5.12 市场 regime**（切窗、regime 内相关、Model×Regime 与 Simulator×Regime 交互）—— 需要用户提供长历史行情数据
+1. **多 regime 重放**（切窗、Model×Regime 与 Simulator×Regime 交互）—— 需要长历史行情数据。
+   §4.2 关心的核心机制（动量捷径混淆）已由单窗口的信号依赖性分析覆盖；多 regime 只是把
+   一致度的变异范围拉得更开，属于加分项而非必需。
 
 以上是唯一一条完全未动工的。其余全部有代码与测试；标为「待数据」的需要以下输入才能产出实际结果：
 

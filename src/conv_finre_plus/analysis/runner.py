@@ -15,15 +15,37 @@ from ..common.config import AnalysisRunConfig
 from ..common.market import build_tape_from_raw_json
 from ..common.preference import build_trajectory
 from . import figures
+from ..common.preference import fit_loo_population_priors
 from .loaders import load_results_tree
+from .signal_dependence import personalisation_curve
 from .rq import (
+    robustness_signal_dependence,
     rq1_preference_recoverability,
     rq4_recommender_capability,
     rq5_history_ablation,
 )
 from .tables import write_table
 
-KNOWN_RQS = ("rq1", "rq4", "rq5")
+KNOWN_RQS = ("rq1", "rq4", "rq5", "signal_dependence")
+
+
+def _participant_id_map(cfg: AnalysisRunConfig, trajectories) -> Dict[str, str]:
+    """Trajectories are keyed by participant name, harness records by User_i.
+
+    Joining the two without this mapping silently drops every evaluated model
+    while the synthetic controls still join, so the mapping is built explicitly
+    and its coverage is reported.
+    """
+    from ..common.questionnaire import load_questionnaire, normalize_name
+
+    frame = load_questionnaire(cfg.questionnaire_path)
+    mapping: Dict[str, str] = {}
+    for index, row in frame.iterrows():
+        name = normalize_name(row.get("Name", ""))
+        for user in trajectories:
+            if normalize_name(user) == name:
+                mapping[user] = f"User_{index}"
+    return mapping
 
 
 def _load_trajectories(cfg: AnalysisRunConfig):
@@ -213,6 +235,62 @@ class AnalysisRunner:
                                values="mean")
             report += ["## RQ5 longitudinal personalization", "",
                        "```", pivot.round(4).to_string(), "```", ""]
+
+        if "signal_dependence" in cfg.rqs:
+            if not frames:
+                raise ValueError(
+                    "signal_dependence needs at least one entry in harness_roots")
+            from ..common.preference import fit_map
+
+            tape, trajectories = _load_trajectories(cfg)
+            params = {u: fit_map(t, sign="free") for u, t in trajectories.items()}
+            mapping = _participant_id_map(cfg, trajectories)
+            manifest["id_map_coverage"] = f"{len(mapping)}/{len(trajectories)}"
+
+            result = robustness_signal_dependence(
+                frames, tape, params, condition=cfg.primary_condition,
+                reference=cfg.reference, gain=cfg.gain, metric=cfg.metric,
+                user_id_map=mapping or None)
+
+            emit_table(result["market_profile"], "signal_market_profile",
+                       "Per-step market characteristics")
+            emit_table(result["agreement"], "signal_agreement",
+                       "Per-step reference-vs-momentum agreement")
+            emit_table(result["dependence"], "signal_dependence",
+                       "Dependence of each model's score on momentum agreement")
+
+            figures.signal_dependence_plot(
+                result["dependence"], path=figures_dir / "signal_dependence.png")
+            manifest["files"].append("figures/signal_dependence.png")
+
+            curve = personalisation_curve(
+                tape, trajectories,
+                fit_loo_population_priors(params) if len(params) >= 2
+                else {u: (0.0, 0.0) for u in params})
+            emit_table(curve, "signal_personalisation_curve",
+                       "Cross-user label agreement against accumulated evidence")
+            figures.personalisation_curve_plot(
+                curve, path=figures_dir / "personalisation_curve.png")
+            manifest["files"].append("figures/personalisation_curve.png")
+
+            agreement_by_step = result["agreement"].groupby(
+                "step")["tau_reference_vs_momentum"].mean()
+            dependent = result["dependence"][
+                result["dependence"]["depends_on_momentum"]]
+            report += [
+                "## Signal dependence (spec 4.2 / 5.12)", "",
+                f"- condition: `{result['condition']}`",
+                f"- reference-vs-momentum agreement across steps: "
+                f"{agreement_by_step.min():.3f} to {agreement_by_step.max():.3f}",
+                f"- models whose alignment depends on that agreement: "
+                f"{len(dependent)}/{len(result['dependence'])}"
+                + (f" ({', '.join(dependent['model'].tolist()[:4])})"
+                   if len(dependent) else ""),
+                f"- step-1 cross-user label agreement: "
+                f"{curve['cross_user_tau'].iloc[0]:.3f}; "
+                f"mean over later steps: {curve['cross_user_tau'].iloc[1:].mean():.3f}",
+                "",
+            ]
 
         (root / "report.md").write_text("\n".join(report), encoding="utf-8")
         (root / "manifest.json").write_text(

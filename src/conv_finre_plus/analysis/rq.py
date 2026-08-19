@@ -310,3 +310,65 @@ def rq5_counterfactual(
         "consistency": (pd.concat(consistency, ignore_index=True)
                         if consistency else pd.DataFrame()),
     }
+
+
+def robustness_signal_dependence(
+    frames_by_condition: Dict[str, pd.DataFrame],
+    tape: MarketTape,
+    params: Dict[str, Tuple[float, float]],
+    condition: Optional[str] = None,
+    reference: str = "revealed",
+    gain: str = "exp_k3",
+    metric: str = "uNDCG",
+    include_controls: bool = True,
+    user_id_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, pd.DataFrame]:
+    """Does a model's utility alignment survive when momentum stops being a
+    shortcut? (spec §4.2, §5.12)
+
+    ``user_id_map`` renames the parameter keys onto whatever the harness output
+    uses -- trajectories are keyed by participant name, harness records by
+    ``User_i`` -- so pass it whenever those namespaces differ.
+
+    Adds the synthetic controls by default: a slope is only interpretable next
+    to a perfect tracker (slope 0) and a pure momentum chaser (slope high).
+    """
+    from .signal_dependence import (
+        reference_ranker_scores,
+        signal_dependence,
+        step_market_profile,
+        utility_momentum_agreement,
+    )
+
+    if condition is None:
+        if len(frames_by_condition) != 1:
+            raise ValueError(
+                f"robustness_signal_dependence needs one condition; got "
+                f"{sorted(frames_by_condition)}. Pass condition=... to choose."
+            )
+        condition = next(iter(frames_by_condition))
+    if condition not in frames_by_condition:
+        raise ValueError(
+            f"condition {condition!r} not among {sorted(frames_by_condition)}")
+
+    if user_id_map:
+        missing = sorted(set(user_id_map) - set(params))
+        if missing:
+            raise ValueError(f"user_id_map names unknown users: {missing[:5]}")
+        params = {user_id_map.get(u, u): p for u, p in params.items()}
+
+    scored = score_frame(frames_by_condition[condition], gain=gain,
+                         reference=reference)
+    if include_controls:
+        controls = [reference_ranker_scores(tape, params, ranker,
+                                            reference=reference, gain=gain)
+                    for ranker in ("oracle_reference", "pure_momentum", "random")]
+        scored = pd.concat([scored] + controls, ignore_index=True)
+
+    agreement = utility_momentum_agreement(tape, params, reference=reference)
+    return {
+        "condition": condition,
+        "market_profile": step_market_profile(tape),
+        "agreement": agreement,
+        "dependence": signal_dependence(scored, agreement, metric=metric),
+    }

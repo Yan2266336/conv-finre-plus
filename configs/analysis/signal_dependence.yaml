@@ -1,0 +1,25 @@
+# Signal-dependence analysis (spec 4.2 / 5.12) within the single market window.
+#
+# Tests whether a model's utility alignment survives when momentum stops being
+# a shortcut, using the variation in reference-vs-momentum agreement that
+# already exists across the 23 steps. Synthetic controls (a perfect tracker and
+# a pure momentum chaser) anchor the scale.
+#
+# harness_roots below points at an ARCHIVED Feb 2026 run and is a pipeline
+# check only -- repoint it at your own output before reading any model result.
+run_name: signal_dependence
+output_dir: results
+market_json_path: data/market/multi_assets_20251017.json
+trajectories_dir: data/trajectories
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+
+harness_roots:
+  full: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre
+
+gain: exp_k3
+# The archived labels predate the five-view schema; real runs use `revealed`.
+reference: utility
+metric: uNDCG
+primary_condition: full
+rqs: [signal_dependence]
+seed: 0

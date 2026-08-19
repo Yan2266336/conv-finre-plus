@@ -140,3 +140,28 @@ def test_score_row_of_an_invalid_response_is_all_zero_but_worst_regret():
     scored = score_row(row)
     assert scored["uNDCG"] == 0.0
     assert scored["NUR"] == 1.0
+
+
+def test_choice_dependent_metrics_are_withheld_without_a_human_choice():
+    """A market-replay window has no human in it; MRR/HR are undefined there,
+    and a perfect ranking must not be reported as scoring 0 on them."""
+    from conv_finre_plus.analysis.metrics_rec import (
+        CHOICE_DEPENDENT_METRICS, available_metrics,
+    )
+
+    replay = {"revealed_rank": REF, "revealed_scores": SCORES,
+              "u_best": 1.0, "u_worst": -1.0, "user_choice": ""}
+    usable = available_metrics(replay)
+    for metric in CHOICE_DEPENDENT_METRICS:
+        assert metric not in usable
+    assert "uNDCG" in usable and "NUR" in usable
+
+
+def test_all_metrics_available_when_both_choice_and_scores_are_present():
+    from conv_finre_plus.analysis.metrics_rec import available_metrics
+
+    complete = {"revealed_rank": REF, "revealed_scores": SCORES,
+                "u_best": 1.0, "u_worst": -1.0, "user_choice": "A"}
+    assert set(available_metrics(complete)) == set(
+        ["uNDCG", "MRR", "HR@1", "HR@3", "EAS_utility", "EAS_momentum",
+         "EAS_safety", "NUR", "PUA", "TopK_EU@1", "TopK_EU@3"])
