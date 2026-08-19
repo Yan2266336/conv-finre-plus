@@ -1,11 +1,48 @@
 """YAML configuration for Conv-FinRe+ runs."""
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
+
+_ENV_PATTERN = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
+
+
+def _resolve_env(value: Any) -> Any:
+    """Expand a whole-value ${VAR} reference from the environment.
+
+    Configs name their secrets rather than inlining them, so a config file can
+    be committed. A missing variable raises here rather than surfacing later as
+    an authentication error from a provider.
+    """
+    if isinstance(value, dict):
+        return {k: _resolve_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_env(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    match = _ENV_PATTERN.match(value.strip())
+    if not match:
+        return value
+    name = match.group(1)
+    resolved = os.getenv(name)
+    if resolved is None:
+        raise ValueError(
+            f"config references ${{{name}}} but that environment variable is "
+            f"not set; put it in .env or export it"
+        )
+    return resolved
+
+
+def _load_yaml(path: str | Path) -> Dict[str, Any]:
+    from multi_llm_finre.env import load_dotenv_file
+
+    load_dotenv_file()
+    return _resolve_env(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
 
 
 class GenerationRunConfig(BaseModel):
@@ -28,8 +65,7 @@ class GenerationRunConfig(BaseModel):
 
 
 def load_generation_config(path: str | Path) -> GenerationRunConfig:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return GenerationRunConfig.model_validate(data)
+    return GenerationRunConfig.model_validate(_load_yaml(path))
 
 
 class DatasetRunConfig(BaseModel):
@@ -57,8 +93,7 @@ class DatasetRunConfig(BaseModel):
 
 
 def load_dataset_config(path: str | Path) -> DatasetRunConfig:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return DatasetRunConfig.model_validate(data)
+    return DatasetRunConfig.model_validate(_load_yaml(path))
 
 
 class AnalysisRunConfig(BaseModel):
@@ -85,5 +120,4 @@ class AnalysisRunConfig(BaseModel):
 
 
 def load_analysis_config(path: str | Path) -> AnalysisRunConfig:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return AnalysisRunConfig.model_validate(data)
+    return AnalysisRunConfig.model_validate(_load_yaml(path))

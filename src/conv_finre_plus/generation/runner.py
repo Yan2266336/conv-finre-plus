@@ -76,13 +76,42 @@ class MockBackend:
         return f"I will go with {choice} this week."
 
 
+class ProviderBackend:
+    """Adapts a multi_llm_finre provider to the pipeline's backend protocol.
+
+    The providers already handle auth, retries and the per-vendor request shape;
+    this only supplies the name/model attributes the cache keys on, so a change
+    of model invalidates cached generations instead of silently reusing them.
+    """
+
+    def __init__(self, provider: Any, name: str, model: str) -> None:
+        self._provider = provider
+        self.name = name
+        self.model = model
+
+    def generate(self, system_prompt: str, user_prompt: str) -> str:
+        return self._provider.generate(
+            system_prompt=system_prompt, user_prompt=user_prompt)
+
+
 def _default_backend_factory(spec: Dict[str, Any]) -> Any:
-    provider = (spec or {}).get("provider", "mock")
+    """Build a backend from a role's config block.
+
+    Accepts the same model block shape as the legacy multi_llm_finre configs,
+    so an existing provider/model/api_key stanza can be pasted straight in.
+    """
+    spec = dict(spec or {})
+    provider = spec.get("provider", "mock")
     if provider == "mock":
         return MockBackend()
-    raise ValueError(
-        f"provider {provider!r} is not wired yet; only 'mock' is available in phase 1"
-    )
+
+    from ..common.schemas import SCHEMA_VERSION  # noqa: F401  (package guard)
+    from multi_llm_finre.providers.factory import build_provider
+    from multi_llm_finre.schemas import ModelConfig
+
+    model_cfg = ModelConfig.model_validate(spec)
+    return ProviderBackend(
+        build_provider(model_cfg), name=provider, model=model_cfg.model)
 
 
 @dataclass

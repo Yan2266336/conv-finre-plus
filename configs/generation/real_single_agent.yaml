@@ -1,0 +1,28 @@
+# Single-agent control arm for the §5.7 paired comparison. Model mix follows configs/uploaded_data_real.yaml;
+# It consumes exactly the same evidence bundle as the multi-agent arm and emits
+# the whole turn in one call, so the only difference between the arms is the
+# generation architecture. Uses the multi-agent arm's advisor model, since that
+# is the role doing the substantive work in both.
+#
+# Secrets come from .env (gitignored). Never inline a key here.
+run_name: real_single_agent
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+trajectories_dir: data/trajectories
+market_json_path: data/market/multi_assets_20251017.json
+output_dir: outputs/cfp
+cache_dir: .cache/cfp/real_single_agent
+
+arch: single_agent
+mode: realization
+pref_protocol: oracle
+pref_sign: constrained
+utility_model: primary
+max_steps: 23
+max_regenerations: 2
+
+backends:
+  single_agent:
+    provider: openai
+    model: gpt-5.2
+    api_key: ${OPENAI_API_KEY}
+    generation: {reasoning_effort: medium, verbosity: low, max_output_tokens: 900}

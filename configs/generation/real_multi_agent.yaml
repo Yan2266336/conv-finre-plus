@@ -1,0 +1,65 @@
+# Multi-agent realization arm. Model mix follows configs/uploaded_data_real.yaml;
+# the roles that arm did not have are assigned by responsibility -- the narrator
+# and the coordinator are mechanical, the critic needs to actually catch things.
+#
+# Secrets come from .env (gitignored). Never inline a key here.
+run_name: real_multi_agent
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+trajectories_dir: data/trajectories
+market_json_path: data/market/multi_assets_20251017.json
+output_dir: outputs/cfp
+cache_dir: .cache/cfp/real_multi_agent
+
+arch: multi_agent
+mode: realization
+pref_protocol: oracle
+pref_sign: constrained
+utility_model: primary
+max_steps: 23
+max_regenerations: 2
+
+backends:
+  # Turns questionnaire fields into bounded persona cues. Cheap, mechanical.
+  profile_interpreter:
+    provider: openai
+    model: gpt-4o
+    api_key: ${OPENAI_API_KEY}
+    generation: {temperature: 0.3, max_output_tokens: 400}
+
+  # Verbalises observed market numbers. Cheap, and shared across users.
+  market_narrator:
+    provider: openai
+    model: gpt-4o
+    api_key: ${OPENAI_API_KEY}
+    generation: {temperature: 0.2, max_output_tokens: 300}
+
+  # The three-advisor panel: the heterogeneous, load-bearing role.
+  advisors:
+    provider: openai
+    model: gpt-5.2
+    api_key: ${OPENAI_API_KEY}
+    generation: {reasoning_effort: medium, verbosity: low, max_output_tokens: 600}
+
+  # Speaks as the investor. Kept on a different vendor from the advisors so the
+  # user turn is not written by the same model that wrote the advice.
+  user_realizer:
+    provider: openai_compatible
+    model: deepseek-chat
+    api_key: ${DEEPSEEK_API_KEY}
+    base_url: https://api.deepseek.com
+    generation: {temperature: 0.5, max_output_tokens: 400}
+
+  # Audits grounding and leakage. A weak critic silently passes bad turns, so
+  # this gets a capable model rather than the cheapest one.
+  consistency_critic:
+    provider: google_genai
+    model: gemini-3.1-pro-preview
+    api_key: ${GEMINI_API_KEY}
+    generation: {temperature: 0.0, max_output_tokens: 500}
+
+  # Accept or regenerate. Decision only, no content.
+  coordinator:
+    provider: openai
+    model: gpt-4o
+    api_key: ${OPENAI_API_KEY}
+    generation: {temperature: 0.0, max_output_tokens: 200}
