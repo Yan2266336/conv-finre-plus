@@ -14,7 +14,7 @@ GenerationArch = Literal["multi_agent", "single_agent"]
 GenerationMode = Literal["realization", "simulation"]
 ChoiceSource = Literal["human_ground_truth", "simulated"]
 PreferenceProtocol = Literal[
-    "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle"
+    "prefix_only", "questionnaire_only", "informed_prior", "oracle"
 ]
 PreferenceSign = Literal["constrained", "free"]
 

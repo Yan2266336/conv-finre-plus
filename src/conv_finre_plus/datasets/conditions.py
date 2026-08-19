@@ -17,7 +17,7 @@ HISTORY_MODES = (
 USER_SOURCES = ("human", "claude_code", "codex", "openclaw", "deepseek_harness")
 GEN_ARCHES = ("multi_agent", "single_agent")
 PREF_PROTOCOLS = (
-    "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle")
+    "prefix_only", "questionnaire_only", "informed_prior", "oracle")
 PREF_SIGNS = ("constrained", "free")
 UTILITY_MODELS = ("primary", "vol", "cvar_semivar", "questionnaire_ordinal")
 REGIMES = ("base", "bull", "bear", "sideways", "transition")
@@ -48,7 +48,10 @@ class Condition(BaseModel):
     history: str = "full"
     user_source: str = "human"
     gen_arch: str = "multi_agent"
-    pref_protocol: str = "questionnaire_prior"
+    # informed_prior + a behavioural population prior: estimates come from
+    # observed choices, with the prior only keeping early steps off the
+    # degenerate corner (see common.preference.fit_loo_population_priors).
+    pref_protocol: str = "informed_prior"
     sign: str = "free"
     utility_model: str = "primary"
     regime: str = "base"

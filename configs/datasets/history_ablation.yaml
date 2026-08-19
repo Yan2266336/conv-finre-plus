@@ -5,12 +5,15 @@ legacy_user_conversation_dir: ../user_conversation
 output_dir: outputs/cfp_datasets
 max_steps: 23
 
+# Priors come from other users' fitted behaviour, never from self-report.
+prior_source: population_loo
+
 # RQ5: vary history only, everything else at baseline.
 conditions:
   - sweep: history
     base:
       user_source: human
       gen_arch: single_agent
-      pref_protocol: questionnaire_prior
+      pref_protocol: informed_prior
       sign: free
       utility_model: primary

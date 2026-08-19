@@ -52,7 +52,7 @@ def protocol_comparison(
     """One row per (user, protocol, sign).
 
     ``heldout_logprob`` scores the last step under each protocol's parameters.
-    For ``prefix_only`` and ``questionnaire_prior`` that step is genuinely held
+    For ``prefix_only`` and ``informed_prior`` that step is genuinely held
     out (their evidence stops before it); ``oracle`` fits on the whole
     trajectory, so for it the number is IN-SAMPLE and not comparable as a
     predictive score. ``heldout_is_in_sample`` marks which rows are which --

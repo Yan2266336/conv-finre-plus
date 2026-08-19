@@ -7,7 +7,13 @@ from typing import Any, Dict, List, Tuple
 
 from ..common.config import DatasetRunConfig
 from ..common.market import build_tape_from_raw_json
-from ..common.preference import build_trajectory, fit_loo_priors, fit_map
+from ..common.preference import (
+    PRIOR_SOURCES,
+    build_trajectory,
+    fit_loo_population_priors,
+    fit_loo_priors,
+    fit_map,
+)
 from ..common.questionnaire import encode_risk_features, load_questionnaire
 from ..common.schemas import Conversation
 from ..generation.adapters import from_legacy_user_conversation
@@ -80,12 +86,19 @@ def load_inputs(cfg: DatasetRunConfig) -> DatasetInputs:
         index_by_user[user_id] = encoded.index[position]
 
     priors: Dict[str, Tuple[float, float]] = {}
-    if len(index_by_user) >= 2:
-        feature_frame = encoded.loc[list(index_by_user.values())].copy()
-        feature_frame.index = list(index_by_user.keys())
-        priors = fit_loo_priors(
-            feature_frame, {u: oracle[u] for u in index_by_user}
-        )
+    if cfg.prior_source == "population_loo":
+        if len(oracle) >= 2:
+            priors = fit_loo_population_priors(oracle)
+    elif cfg.prior_source == "questionnaire_loo":
+        if len(index_by_user) >= 2:
+            feature_frame = encoded.loc[list(index_by_user.values())].copy()
+            feature_frame.index = list(index_by_user.keys())
+            priors = fit_loo_priors(
+                feature_frame, {u: oracle[u] for u in index_by_user})
+    elif cfg.prior_source != "zero":
+        raise ValueError(
+            f"unknown prior_source {cfg.prior_source!r}; expected one of "
+            f"{PRIOR_SOURCES}")
     for user_id in conversations:
         priors.setdefault(user_id, (0.0, 0.0))
         risk_scores.setdefault(user_id, {})

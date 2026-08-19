@@ -31,7 +31,7 @@ def test_user_sources_include_all_four_harnesses():
 def test_other_dimensions():
     assert GEN_ARCHES == ("multi_agent", "single_agent")
     assert PREF_PROTOCOLS == (
-        "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle")
+        "prefix_only", "questionnaire_only", "informed_prior", "oracle")
     assert PREF_SIGNS == ("constrained", "free")
     assert UTILITY_MODELS == ("primary", "vol", "cvar_semivar", "questionnaire_ordinal")
     assert REGIMES == ("base", "bull", "bear", "sideways", "transition")
@@ -46,7 +46,7 @@ def test_baseline_matches_the_spec():
     assert c.history == "full"
     assert c.user_source == "human"
     assert c.gen_arch == "multi_agent"
-    assert c.pref_protocol == "questionnaire_prior"
+    assert c.pref_protocol == "informed_prior"
     assert c.sign == "free"
     assert c.utility_model == "primary"
     assert c.regime == "base"
@@ -67,7 +67,7 @@ def test_invalid_dimension_value_is_rejected():
 def test_slug_is_stable_and_filename_safe():
     slug = baseline().slug()
     assert slug == (
-        "hist-full__src-human__arch-multi_agent__pref-questionnaire_prior"
+        "hist-full__src-human__arch-multi_agent__pref-informed_prior"
         "__sign-free__util-primary__regime-base__cf-none"
     )
     assert baseline().slug() == baseline().slug()

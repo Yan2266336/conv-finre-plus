@@ -35,7 +35,7 @@ class LabelBuilder:
         trajectory: Sequence[ChoiceObservation],
         prior: Tuple[float, float] = (0.0, 0.0),
         utility_model: str = "primary",
-        pref_protocol: str = "questionnaire_prior",
+        pref_protocol: str = "informed_prior",
         questionnaire_score: Optional[float] = None,
         precision: float = 0.01,
     ) -> None:

@@ -61,7 +61,8 @@
 | 标签个性化程度 | 已实现 | `analysis/identification.py:label_discriminativeness` |
 | **四种估计协议对比** | 已实现 | `analysis/recoverability.py:protocol_comparison` |
 | **协议间标签一致性** | 已实现 | `analysis/recoverability.py:protocol_label_agreement` |
-| **问卷风险类别 vs 行为估计的相关与校准** | 已实现 | `analysis/recoverability.py:questionnaire_calibration` |
+| **问卷风险类别 vs 行为估计的相关与校准** | 已实现 | `analysis/recoverability.py:questionnaire_calibration` —— 作为独立效度检验，**不进入主口径**（见 spec §9-R1 修订） |
+| 人群 LOO 行为先验（主口径的先验来源） | 已实现 | `common/preference.py:fit_loo_population_priors` |
 | **校准分箱曲线** | 已实现 | `analysis/recoverability.py:questionnaire_calibration_bins` |
 | **稳定到容差所需步数** | 已实现 | `analysis/recoverability.py:steps_to_stabilise` |
 | **induced ranking 稳定性** | 已实现 | `analysis/recoverability.py:ranking_stability` |

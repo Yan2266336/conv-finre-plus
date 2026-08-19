@@ -42,6 +42,10 @@ class DatasetRunConfig(BaseModel):
     legacy_user_conversation_dir: Optional[str] = None
 
     conditions: List[Dict[str, Any]] = Field(default_factory=list)
+    # Where an `informed_prior` condition gets its prior. The default is
+    # behavioural: self-reported risk attitude is an unreliable proxy for how
+    # someone actually trades, so it does not feed the labels.
+    prior_source: str = "population_loo"
     max_conditions: int = 200
     max_steps: int = 23
 

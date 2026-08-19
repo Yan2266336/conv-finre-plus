@@ -256,7 +256,7 @@ def test_rq1_includes_the_section_5_5_tables(trajectories):
     for key in ("protocol_comparison", "protocol_label_agreement", "stabilisation"):
         assert key in result, key
     assert set(result["protocol_comparison"]["protocol"]) == {
-        "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle"}
+        "prefix_only", "questionnaire_only", "informed_prior", "oracle"}
 
 
 def test_rq1_calibration_appears_when_risk_scores_are_supplied(trajectories):

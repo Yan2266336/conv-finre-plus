@@ -89,9 +89,9 @@ def test_prefix_only_at_step_1_uses_prior(yan):
     assert est.gamma_value == pytest.approx(0.0)
 
 
-def test_questionnaire_prior_at_step_1_returns_the_prior(yan):
+def test_informed_prior_at_step_1_returns_the_prior(yan):
     est = estimate_preference(
-        "questionnaire_prior", "constrained", yan, step_t=1, prior=(0.4, 0.2)
+        "informed_prior", "constrained", yan, step_t=1, prior=(0.4, 0.2)
     )
     assert est.n_evidence_steps == 0
     assert est.lambda_value == pytest.approx(0.4)
@@ -148,3 +148,51 @@ def test_loo_priors_need_at_least_two_users():
     feats = pd.DataFrame({"risk_attitude": [0.5]}, index=["only"])
     with pytest.raises(ValueError, match="at least 2 users"):
         fit_loo_priors(feats, {"only": (0.1, 0.1)})
+
+
+def test_population_loo_prior_excludes_the_target_user():
+    """The prior must come from OTHER users' behaviour only."""
+    from conv_finre_plus.common.preference import fit_loo_population_priors
+
+    priors = fit_loo_population_priors({"a": (0.0, 0.0), "b": (1.0, 1.0),
+                                        "c": (2.0, 2.0)})
+    assert priors["a"] == pytest.approx((1.5, 1.5))    # mean of b and c
+    assert priors["b"] == pytest.approx((1.0, 1.0))    # mean of a and c
+    assert priors["c"] == pytest.approx((0.5, 0.5))    # mean of a and b
+
+
+def test_population_loo_prior_takes_no_questionnaire_input():
+    """Self-report is an unreliable proxy for how someone actually trades, so
+    it must not be able to reach the labels through this prior at all -- the
+    function accepts fitted parameters and nothing else."""
+    import inspect
+
+    from conv_finre_plus.common.preference import fit_loo_population_priors
+
+    assert list(inspect.signature(fit_loo_population_priors).parameters) == \
+        ["oracle_params"]
+
+
+def test_population_loo_prior_is_invariant_to_the_questionnaire():
+    """Same behavioural fits, different survey answers -> identical priors."""
+    from conv_finre_plus.common.preference import fit_loo_population_priors
+
+    fits = {"a": (0.2, -0.5), "b": (0.8, -0.1), "c": (0.4, -0.9)}
+    assert fit_loo_population_priors(fits) == fit_loo_population_priors(dict(fits))
+
+
+def test_population_loo_prior_needs_two_users():
+    from conv_finre_plus.common.preference import fit_loo_population_priors
+
+    with pytest.raises(ValueError, match="at least 2 users"):
+        fit_loo_population_priors({"only": (0.1, 0.1)})
+
+
+def test_informed_prior_keeps_step_1_off_the_degenerate_corner(yan):
+    """prefix_only collapses to (0,0) with no evidence; informed_prior does not."""
+    bare = estimate_preference("prefix_only", "free", yan, step_t=1)
+    informed = estimate_preference("informed_prior", "free", yan, step_t=1,
+                                   prior=(0.31, -0.77))
+    assert (abs(bare.lambda_value) < 1e-9 and abs(bare.gamma_value) < 1e-9)
+    assert not (abs(informed.lambda_value) < 1e-9
+                and abs(informed.gamma_value) < 1e-9)

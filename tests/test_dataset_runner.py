@@ -105,3 +105,38 @@ def test_wrong_user_donor_is_never_the_target(cfg, manifest):
         for line in f:
             row = json.loads(line)
             assert row["meta"]["donor_user_id"] != row["user_id"]
+
+
+def test_priors_come_from_behaviour_not_the_questionnaire(cfg):
+    """Default prior_source is population_loo: the questionnaire never reaches
+    the labels."""
+    from conv_finre_plus.common.preference import fit_loo_population_priors, fit_map
+
+    assert cfg.prior_source == "population_loo"
+    inputs = load_inputs(cfg)
+    oracle = {u: fit_map(t, sign="constrained")
+              for u, t in inputs.trajectories.items()}
+    expected = fit_loo_population_priors(oracle)
+    for user, prior in expected.items():
+        assert inputs.priors[user] == pytest.approx(prior)
+
+
+def test_questionnaire_prior_source_is_still_available(cfg):
+    """Kept for the §5.5 validity comparison, just not as the default."""
+    import copy
+
+    variant = copy.deepcopy(cfg)
+    variant.prior_source = "questionnaire_loo"
+    behavioural = load_inputs(cfg).priors
+    survey = load_inputs(variant).priors
+    assert set(behavioural) == set(survey)
+    assert behavioural != survey
+
+
+def test_unknown_prior_source_is_rejected(cfg):
+    import copy
+
+    variant = copy.deepcopy(cfg)
+    variant.prior_source = "astrology"
+    with pytest.raises(ValueError, match="unknown prior_source"):
+        load_inputs(variant)

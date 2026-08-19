@@ -91,8 +91,8 @@ def test_prefix_only_at_step_1_has_no_evidence(tape, traj):
     assert labels["lambda_constrained"] == pytest.approx(0.0)
 
 
-def test_questionnaire_prior_at_step_1_uses_the_prior(tape, traj):
-    labels = _builder(tape, traj, pref_protocol="questionnaire_prior",
+def test_informed_prior_at_step_1_uses_the_prior(tape, traj):
+    labels = _builder(tape, traj, pref_protocol="informed_prior",
                       prior=(0.4, 0.2)).for_step(1)
     assert labels["lambda_constrained"] == pytest.approx(0.4)
     assert labels["gamma_constrained"] == pytest.approx(0.2)

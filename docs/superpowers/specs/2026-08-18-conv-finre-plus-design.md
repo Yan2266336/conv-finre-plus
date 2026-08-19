@@ -162,7 +162,7 @@ multi_llm_agent_finre_project/
       // 生成期实际使用的偏好估计，仅作 provenance。
       // datasets 层不消费它，而是按 condition 指定的协议/符号重新估计标签。
       "preference_used_in_generation": {
-          "protocol": "prefix_only|questionnaire_only|questionnaire_prior|oracle",
+          "protocol": "prefix_only|questionnaire_only|informed_prior|oracle",
           "sign": "constrained|free",
           "lambda": …, "gamma": …, "n_evidence_steps": 0 },
       "advisor_panel": { "utility_advisor":  {"msg":…, "rank":[…]},
@@ -239,7 +239,7 @@ subprocess 调用 `claude -p --output-format json` / `codex exec` / OpenClaw CLI
 | `history` | market_only / onboarding_only / recent_3 / recent_5 / full / shuffled / wrong_user / contradictory | Table 4 | `full` |
 | `user_source` | human / claude_code / codex / openclaw / deepseek_harness | §4.3 | `human` |
 | `gen_arch` | multi_agent / single_agent | §5.7 | `multi_agent` |
-| `pref_protocol` | prefix_only / questionnaire_only / questionnaire_prior / oracle | §3.3, §5.5 | `questionnaire_prior` |
+| `pref_protocol` | prefix_only / questionnaire_only / informed_prior / oracle | §3.3, §5.5 | `informed_prior`（先验来自 `prior_source`，默认 `population_loo`） |
 | `sign` | constrained / free | §2.3（本文档新增） | `free` |
 | `utility_model` | primary / vol / cvar_semivar / questionnaire_ordinal | §5.13 | `primary` |
 | `regime` | base / bull / bear / sideways / transition | §5.12 | `base` |
@@ -393,16 +393,32 @@ results/<analysis_name>/
 
 ## 9. 已决议事项（2026-08-18 用户确认）
 
-**R1（早期先验，§1-D10）**：主口径 = **questionnaire 先验 + prefix 更新**。
+**R1（早期先验，§1-D10）** —— **2026-08-19 修订**。
 
-先验 (λ₀ᵢ, γ₀ᵢ) 由 **LOO ridge 回归**从问卷特征预测得到：
+原定「questionnaire 先验（LOO ridge）+ prefix 更新」为主口径，**已废弃**。
 
-- 特征：Risk Attitude、Crash Reaction、Emergency Fund、Financial Literacy、Investment Experience（序数编码，标准化）
-- 目标：该用户的 full-horizon oracle (λ, γ)
-- **留一法**：预测用户 i 的先验时，回归模型在除 i 之外的全部用户上拟合 —— 先验中不含目标用户自身的任何行为信息，不破坏时序因果
-- 用高斯先验 `‖θ − θ₀ᵢ‖² / (2τ²)` 替代原 L2 惩罚项；先验强度 τ 用 held-out 下一步选择的对数似然调优（§5.5 已列该指标）
+用户指出的设计理由：问卷是自我报告，而很多人并不清楚自己真实的投资性格，填写未必准确；
+Conv-FinRe 的设计初衷就是**通过实际股票选择来拟合参数**，而非依赖自述。把问卷注入先验，
+等于让不可靠的自述污染标签 —— 尤其在早期步骤先验占主导时，标签几乎完全由问卷决定。
 
-L2 收缩到 0（等价于 θ₀ = 0）作为 §5.5 四路对比中的 `prefix_only` 一路，并作为敏感性分析报告。四路对比：`prefix_only` / `questionnaire_only` / `questionnaire_prior` / `oracle`。
+10 用户样本上的实测支持这一判断：自报风险分与行为拟合的风险厌恶 Spearman = **−0.673**
+（方向相反），校准斜率 −2.41。
+
+**现行主口径**：`informed_prior` 协议 + `prior_source = population_loo`。
+先验取**其他用户行为拟合结果的留一均值**：
+
+- 不含任何自我报告
+- 不含目标用户自己的轨迹（不破坏时序因果）
+- 把早期步骤从 (0,0) 退化角点上移开（`prefix_only` 在 t=1 时 10/10 用户退化，本方案 0/10）
+
+**关于早期个性化的立场**：人群先验在 t=1 的个性化程度依然极低（跨用户 τ 0.927 vs oracle 的 0.612）。
+这是**正确且应当如实呈现的** —— 在观察到任何行为之前，关于该个体本就没有信息，
+用不可靠的问卷伪造个性化只会更糟。RQ1 的收敛曲线（个性化随行为证据累积而涌现）本身即是结论。
+
+**问卷的定位**：不进入主口径，改为
+1. §5.5 要求的独立效度检验（行为估计 vs 问卷类别的相关与校准，`analysis/recoverability.py`）
+2. `questionnaire_only` 协议与 §5.13 Alternative 3 的非反向优化基线
+3. `prior_source = questionnaire_loo` 仍保留，作为敏感性分析的一路
 
 **R2（RQ4 主表参考视图，§7.1）**：主表用 **`y_revealed`**（符号自由，10 用户样本上跨用户 τ = 0.42），`y_util`（约束版，τ = 0.91）并列报告。两者差距本身作为发现呈现。
 

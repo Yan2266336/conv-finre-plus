@@ -16,7 +16,12 @@ SIGN_BOUNDS: Dict[str, Tuple[Tuple[float, float], Tuple[float, float]]] = {
     "free": ((-20.0, 20.0), (-20.0, 20.0)),
 }
 
-PROTOCOLS = ("prefix_only", "questionnaire_only", "questionnaire_prior", "oracle")
+PROTOCOLS = ("prefix_only", "questionnaire_only", "informed_prior", "oracle")
+
+# `informed_prior` means "shrink toward a supplied prior, then let behavioural
+# evidence take over". Where that prior comes from is a separate decision --
+# see fit_loo_population_priors (behaviour) and fit_loo_priors (questionnaire).
+PRIOR_SOURCES = ("zero", "population_loo", "questionnaire_loo")
 
 
 class ChoiceObservation(NamedTuple):
@@ -141,7 +146,7 @@ def estimate_preference(
     elif protocol == "prefix_only":
         evidence = [o for o in traj if o.step < step_t]
         centre = (0.0, 0.0)
-    else:  # questionnaire_prior
+    else:  # informed_prior: shrink toward the supplied prior, update on prefix
         evidence = [o for o in traj if o.step < step_t]
         centre = prior
 
@@ -182,3 +187,27 @@ def fit_loo_priors(
         pred = model.predict(X[pos : pos + 1])[0]
         priors[user] = (float(pred[0]), float(pred[1]))
     return priors
+
+
+def fit_loo_population_priors(
+    oracle_params: Dict[Any, Tuple[float, float]],
+) -> Dict[Any, Tuple[float, float]]:
+    """Leave-one-user-out population prior, sourced from behaviour alone.
+
+    The prior for user i is the mean of the OTHER users' behaviourally fitted
+    parameters. It never touches self-report and never sees user i's own
+    trajectory, so it neither imports questionnaire noise nor breaks temporal
+    causality. It exists to keep early steps off the degenerate (0, 0) corner,
+    not to personalise them: before any behaviour is observed there is no
+    individual information to personalise with, and the estimates should say so.
+    """
+    users = sorted(oracle_params)
+    if len(users) < 2:
+        raise ValueError("fit_loo_population_priors needs at least 2 users")
+
+    out: Dict[Any, Tuple[float, float]] = {}
+    for user in users:
+        others = np.array([oracle_params[v] for v in users if v != user],
+                          dtype=float)
+        out[user] = (float(others[:, 0].mean()), float(others[:, 1].mean()))
+    return out

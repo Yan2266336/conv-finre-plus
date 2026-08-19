@@ -54,7 +54,7 @@ def comparison(tape, trajectories, priors):
 
 def test_protocol_comparison_covers_every_cell(comparison, trajectories):
     assert set(comparison["protocol"]) == {
-        "prefix_only", "questionnaire_only", "questionnaire_prior", "oracle"}
+        "prefix_only", "questionnaire_only", "informed_prior", "oracle"}
     assert set(comparison["sign"]) == {"constrained", "free"}
     assert len(comparison) == len(trajectories) * 4 * 2
     for column in ("lambda", "gamma", "hit_rate", "heldout_logprob",
@@ -92,7 +92,7 @@ def test_only_oracle_is_marked_in_sample(comparison):
     """oracle fits on the step it is scored on; the others genuinely hold it out."""
     flagged = comparison.groupby("protocol")["heldout_is_in_sample"].all()
     assert bool(flagged["oracle"])
-    for protocol in ("prefix_only", "questionnaire_only", "questionnaire_prior"):
+    for protocol in ("prefix_only", "questionnaire_only", "informed_prior"):
         assert not bool(comparison[comparison["protocol"] == protocol]
                         ["heldout_is_in_sample"].any())
 
