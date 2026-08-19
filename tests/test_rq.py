@@ -1,0 +1,176 @@
+import json
+import os
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from conv_finre_plus.analysis.loaders import load_results_tree
+from conv_finre_plus.analysis.metrics_rec import score_frame
+from conv_finre_plus.analysis.rq import (
+    robustness_across_conditions,
+    rq1_preference_recoverability,
+    rq4_recommender_capability,
+    rq5_history_ablation,
+    rq6_synthetic_augmentation,
+)
+from conv_finre_plus.common.market import build_tape_from_raw_json
+from conv_finre_plus.common.preference import build_trajectory
+
+RAW = "data/market/multi_assets_20251017.json"
+TRAJ_DIR = "data/trajectories"
+HARNESS = "/gpfs/radev/home/yw937/inference/FinBen/results"
+
+needs_harness = pytest.mark.skipif(
+    not os.path.isdir(HARNESS), reason="harness results not available")
+
+
+@pytest.fixture(scope="module")
+def trajectories():
+    tape = build_tape_from_raw_json(RAW)
+    out = {}
+    for fn in sorted(os.listdir(TRAJ_DIR)):
+        if fn.startswith("run_summary_"):
+            name = fn.rsplit(" - ", 1)[-1].removesuffix(".json")
+            with open(os.path.join(TRAJ_DIR, fn), encoding="utf-8") as f:
+                out[name] = build_trajectory(
+                    tape, json.load(f)["selections"], tape.tickers)
+    return tape, out
+
+
+def test_rq1_produces_every_table(trajectories):
+    tape, trajs = trajectories
+    result = rq1_preference_recoverability(tape, trajs)
+    for key in ("cohort_constrained", "cohort_free", "separation",
+                "discriminativeness", "convergence"):
+        assert key in result, key
+    assert int(result["cohort_constrained"]["degenerate"].sum()) == 5
+    assert int(result["cohort_free"]["degenerate"].sum()) == 0
+
+
+def test_rq1_separation_table_compares_both_signs(trajectories):
+    tape, trajs = trajectories
+    separation = rq1_preference_recoverability(tape, trajs)["separation"]
+    assert set(separation["sign"]) == {"constrained", "free"}
+    assert float(separation[separation["sign"] == "free"]
+                 ["diagonal_best_rate"].iloc[0]) == pytest.approx(1.0)
+
+
+@needs_harness
+def test_rq4_on_real_harness_output():
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    result = rq4_recommender_capability({"full": frame}, reference="utility")
+    assert "summary" in result and "pairwise" in result
+    assert len(result["summary"]) >= 7
+    assert result["summary"]["uNDCG_mean"].between(0, 1).all()
+
+
+@needs_harness
+def test_rq4_gain_choice_changes_the_spread():
+    """The exponential gain must separate the *working* models more than the
+    legacy one.
+
+    A model that never emits valid JSON scores a flat 0, and that single
+    outlier dominates any aggregate spread statistic -- it measures distance
+    to the degenerate model, not discrimination among real ones. So compare
+    only models that actually produced rankings.
+    """
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    working = frame.groupby("model")["perm_valid"].mean()
+    keep = set(working[working > 0.5].index)
+    subset = frame[frame["model"].isin(keep)]
+    assert len(keep) >= 5
+
+    def spread(gain):
+        means = score_frame(subset, gain=gain, reference="utility") \
+            .groupby("model")["uNDCG"].mean()
+        return float(means.max() - means.min())
+
+    assert spread("exp_k3") > spread("legacy_linear")
+    assert spread("exp_k6") > spread("exp_k3")
+
+
+@needs_harness
+def test_a_format_failing_model_scores_zero_not_missing():
+    """gpt2 emits prose; it must land at 0, never be quietly dropped."""
+    frame = load_results_tree(os.path.join(HARNESS, "conv_finre"), "full")
+    summary = rq4_recommender_capability({"full": frame},
+                                         reference="utility")["summary"]
+    row = summary[summary["model"] == "gpt2"]
+    assert len(row) == 1
+    assert float(row["uNDCG_mean"].iloc[0]) == pytest.approx(0.0)
+    assert float(row["valid_rate"].iloc[0]) == pytest.approx(0.0)
+    assert float(row["NUR_mean"].iloc[0]) == pytest.approx(1.0)
+
+
+@needs_harness
+def test_rq5_compares_history_conditions():
+    frames = {
+        "full": load_results_tree(os.path.join(HARNESS, "conv_finre"), "full"),
+        "onboarding_only": load_results_tree(
+            os.path.join(HARNESS, "conv_finre_nohis"), "onboarding_only"),
+    }
+    table = rq5_history_ablation(frames, reference="utility")
+    assert set(table["condition_name"]) == {"full", "onboarding_only"}
+    for column in ("model", "condition_name", "mean", "lo", "hi"):
+        assert column in table.columns
+
+
+def _variant_frame(order_by_model):
+    """Each model gets a distinct ranking quality, so the variants have a real
+    ordering to agree or disagree about."""
+    reference = ["A", "B", "C"]
+    rows = []
+    for model, pred in order_by_model.items():
+        for user in range(5):
+            rows.append({
+                "model": model, "user_id": f"u{user}", "step": 1,
+                "perm_valid": True, "final_rank": list(pred),
+                "labels": {"utility_rank": reference, "revealed_rank": reference,
+                           "momentum_rank": reference, "safety_rank": reference,
+                           "user_choice": "A",
+                           "utility_scores": {"A": 1.0, "B": 0.5, "C": 0.0},
+                           "revealed_scores": {"A": 1.0, "B": 0.5, "C": 0.0},
+                           "u_best": 1.0, "u_worst": 0.0},
+            })
+    return pd.DataFrame(rows)
+
+
+def test_robustness_across_conditions_agrees_when_orderings_match():
+    ordering = {"m1": ["A", "B", "C"], "m2": ["B", "A", "C"], "m3": ["C", "B", "A"]}
+    table = robustness_across_conditions(
+        {"primary": _variant_frame(ordering), "vol": _variant_frame(ordering)},
+        "primary")
+    assert list(table["variant"]) == ["vol"]
+    assert float(table["kendall_tau"].iloc[0]) == pytest.approx(1.0)
+    assert float(table["pairwise_winner_agreement"].iloc[0]) == pytest.approx(1.0)
+
+
+def test_robustness_across_conditions_detects_a_reordering():
+    primary = {"m1": ["A", "B", "C"], "m2": ["B", "A", "C"], "m3": ["C", "B", "A"]}
+    flipped = {"m1": ["C", "B", "A"], "m2": ["B", "A", "C"], "m3": ["A", "B", "C"]}
+    table = robustness_across_conditions(
+        {"primary": _variant_frame(primary), "vol": _variant_frame(flipped)},
+        "primary")
+    assert float(table["kendall_tau"].iloc[0]) < 0.0
+
+
+def test_robustness_rejects_a_missing_baseline():
+    with pytest.raises(ValueError, match="baseline variant"):
+        robustness_across_conditions({"vol": pd.DataFrame()}, "primary")
+
+
+def test_rq6_returns_a_gain_curve():
+    def frame_for(seed):
+        r = np.random.default_rng(seed)
+        rows = []
+        for user in range(20):
+            for model, value in (("m1", 0.9), ("m2", 0.6), ("m3", 0.3)):
+                rows.append({"model": model, "user_id": f"u{user}", "step": 1,
+                             "perm_valid": True, "uNDCG": value + r.normal(0, 0.1)})
+        return pd.DataFrame(rows)
+
+    table = rq6_synthetic_augmentation(frame_for(1), frame_for(2),
+                                       h_values=[5, 10], n_synth=10)
+    assert list(table["h"]) == [5, 10]
+    assert "mean_gain" in table.columns
