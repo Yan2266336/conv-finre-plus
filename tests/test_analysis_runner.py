@@ -34,7 +34,7 @@ def test_rq1_report_states_the_degeneracy_counts(tmp_path):
 
 @needs_harness
 def test_rq4_rq5_config_runs_on_real_output(tmp_path):
-    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg = load_analysis_config("configs/analysis/pipeline_smoke.yaml")
     cfg.output_dir = str(tmp_path)
     manifest = AnalysisRunner(cfg).run()
 
@@ -47,7 +47,7 @@ def test_rq4_rq5_config_runs_on_real_output(tmp_path):
 
 @needs_harness
 def test_manifest_records_validity_and_the_rq4_condition(tmp_path):
-    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg = load_analysis_config("configs/analysis/pipeline_smoke.yaml")
     cfg.output_dir = str(tmp_path)
     manifest = AnalysisRunner(cfg).run()
     assert manifest["valid_rate_by_model"]["gpt-5.2"] == pytest.approx(1.0)
@@ -57,7 +57,7 @@ def test_manifest_records_validity_and_the_rq4_condition(tmp_path):
 
 @needs_harness
 def test_report_flags_metrics_the_labels_cannot_support(tmp_path):
-    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg = load_analysis_config("configs/analysis/pipeline_smoke.yaml")
     cfg.output_dir = str(tmp_path)
     manifest = AnalysisRunner(cfg).run()
     assert set(manifest["unavailable_metrics"]) == {

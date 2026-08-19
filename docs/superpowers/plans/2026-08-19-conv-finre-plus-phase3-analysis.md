@@ -23,9 +23,14 @@
 - 画图前**必须先加载 `dataviz` skill**（Task 9 明确要求）
 - 每个 Task 结束提交一次
 
-## 真实数据现状（写计划时实测）
+## 用于打通管线的归档运行（**不是最终结果**）
 
-harness 输出位于 `/gpfs/radev/home/yw937/inference/FinBen/results/`：
+`/gpfs/radev/home/yw937/inference/FinBen/results/` 下有一次 **2026-02-03 的历史 harness 运行**。
+它评的是 2 月发布的 `evaluation/conv_finre_eval_10users.jsonl`，与本工程阶段二产出的数据集无关
+（已逐字段核对：harness 里的 `doc` 与那份旧 jsonl 完全相同）。
+
+**这批数据只用于验证分析代码能跑通、口径算得对，绝不用于得出任何关于模型的结论。**
+最终结果需要用阶段二的数据集重跑 harness 后再生成。
 
 | 目录 | 条件 | 模型数 | 每模型记录数 |
 |---|---|---|---|
@@ -46,8 +51,9 @@ harness 输出位于 `/gpfs/radev/home/yw937/inference/FinBen/results/`：
 | `exp_k3`（主口径） | 1.000 | 0.723 | 0.098 | 0.521 | 0.479 |
 | `exp_k6` | 1.000 | 0.645 | 0.120 | 0.445 | 0.555 |
 
-实测 7 个模型的 mean uNDCG 是 0.92–0.94，也就是全部模型差异挤在随机基线之上约 0.09。
-这是 §5.3 要求换用更具判别力口径的定量依据，`legacy_linear` 保留为对照。
+上表是对 **gain 函数本身**的分析（20000 次随机置换，不涉及任何模型输出），
+因此与用哪批评测数据无关。它是 §5.3 要求换用更具判别力口径的定量依据；
+`legacy_linear` 保留为对照，以便与既有发布数字衔接。
 
 ---
 
@@ -773,8 +779,8 @@ print('max |mine - harness| under legacy_linear:', np.nanmax(np.abs(diff)))
 "
 ```
 
-Expected: 差值 < 1e-9。**这是与 harness 的口径一致性门禁** —— 证明重算路径正确，
-之后换用 `exp_k3` 的差异才能归因于 gain 函数而非实现 bug。
+Expected: 差值 < 1e-9。**这是与 harness 的口径一致性门禁** —— 用归档运行验证重算路径正确，
+之后换用 `exp_k3` 的差异才能归因于 gain 函数而非实现 bug。**这一步只看差值，不看模型分数。**
 
 - [ ] **Step 6: 提交**
 
@@ -3704,7 +3710,7 @@ git commit -m "feat(cfp): analysis figures following the dataviz conventions"
 - Create: `src/conv_finre_plus/analysis/runner.py`
 - Create: `src/conv_finre_plus/analysis/cli.py`
 - Modify: `src/conv_finre_plus/common/config.py`（追加 `AnalysisRunConfig` 与 `load_analysis_config`）
-- Create: `configs/analysis/rq4_rq5_real.yaml`
+- Create: `configs/analysis/pipeline_smoke.yaml`
 - Create: `configs/analysis/rq1_identification.yaml`
 - Create: `tests/test_analysis_runner.py`
 
@@ -3743,7 +3749,7 @@ def test_rq1_config_runs_without_harness_output(tmp_path):
 
 @pytest.mark.skipif(not os.path.isdir(HARNESS), reason="harness results not available")
 def test_rq4_rq5_config_runs_on_real_output(tmp_path):
-    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg = load_analysis_config("configs/analysis/pipeline_smoke.yaml")
     cfg.output_dir = str(tmp_path)
     manifest = AnalysisRunner(cfg).run()
 
@@ -3756,7 +3762,7 @@ def test_rq4_rq5_config_runs_on_real_output(tmp_path):
 
 @pytest.mark.skipif(not os.path.isdir(HARNESS), reason="harness results not available")
 def test_manifest_records_validity_rates(tmp_path):
-    cfg = load_analysis_config("configs/analysis/rq4_rq5_real.yaml")
+    cfg = load_analysis_config("configs/analysis/pipeline_smoke.yaml")
     cfg.output_dir = str(tmp_path)
     manifest = AnalysisRunner(cfg).run()
     assert "valid_rate_by_model" in manifest
@@ -3823,10 +3829,10 @@ rqs: [rq1]
 seed: 0
 ```
 
-`configs/analysis/rq4_rq5_real.yaml`:
+`configs/analysis/pipeline_smoke.yaml`:
 
 ```yaml
-run_name: rq4_rq5_real
+run_name: pipeline_smoke
 output_dir: results
 market_json_path: data/market/multi_assets_20251017.json
 trajectories_dir: data/trajectories
@@ -3869,16 +3875,16 @@ Expected: 4 passed（无 harness 结果时 2 条 skip）
 
 ```bash
 $CFP_PY -m conv_finre_plus.analysis.cli --config configs/analysis/rq1_identification.yaml
-$CFP_PY -m conv_finre_plus.analysis.cli --config configs/analysis/rq4_rq5_real.yaml
+$CFP_PY -m conv_finre_plus.analysis.cli --config configs/analysis/pipeline_smoke.yaml
 $CFP_PY -c "
 import pandas as pd
-s = pd.read_csv('results/rq4_rq5_real/tables/rq4_summary.csv')
+s = pd.read_csv('results/pipeline_smoke/tables/rq4_summary.csv')
 print(s[['model','uNDCG_mean','uNDCG_lo','uNDCG_hi','valid_rate']].to_string(index=False))
 print()
-p = pd.read_csv('results/rq4_rq5_real/tables/rq4_pairwise.csv')
+p = pd.read_csv('results/pipeline_smoke/tables/rq4_pairwise.csv')
 print('significant pairs after FDR:', int(p['significant'].sum()), '/', len(p))
 print()
-h = pd.read_csv('results/rq4_rq5_real/tables/rq5_history_ablation.csv')
+h = pd.read_csv('results/pipeline_smoke/tables/rq5_history_ablation.csv')
 print(h.pivot(index='model', columns='condition_name', values='mean').round(4).to_string())
 "
 ```

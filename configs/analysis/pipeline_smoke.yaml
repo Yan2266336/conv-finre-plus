@@ -1,0 +1,28 @@
+# PIPELINE SMOKE TEST -- NOT A RESULTS RUN.
+#
+# Points at an ARCHIVED lm-evaluation-harness run from 2026-02-03, which
+# evaluated the February `evaluation/conv_finre_eval_10users.jsonl`, NOT any
+# dataset this project builds. Its only purpose is to prove the analysis code
+# loads harness output, recomputes metrics correctly, and writes artefacts.
+#
+# Do not read model rankings out of this run. For real results, rebuild the
+# datasets with the phase-2 builder, re-run the harness, and point
+# `harness_roots` at that output.
+run_name: pipeline_smoke
+output_dir: results
+market_json_path: data/market/multi_assets_20251017.json
+trajectories_dir: data/trajectories
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses).xlsx
+
+harness_roots:
+  full: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre
+  onboarding_only: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre_nohis
+
+gain: exp_k3
+# The archived labels predate the five-view schema and carry no revealed_rank,
+# so this smoke run targets utility_rank. Real runs use `revealed`.
+reference: utility
+metric: uNDCG
+primary_condition: full
+rqs: [rq4, rq5]
+seed: 0
