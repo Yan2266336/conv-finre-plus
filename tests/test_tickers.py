@@ -1,8 +1,9 @@
 import pytest
 
 from conv_finre_plus.common.tickers import (
-    COMPANY_ALIASES, bare_symbols, company_name, find_assets, name_map,
-    resolve_asset, speak_company_names, unknown_tickers,
+    COMPANY_ALIASES, bare_symbols, company_name, find_assets,
+    find_assets_with_positions, name_map, resolve_asset, speak_company_names,
+    unknown_tickers,
 )
 
 CANDS = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
@@ -102,3 +103,44 @@ def test_rewriting_preserves_which_asset_the_text_commits_to():
     # The rewrite must not change what downstream parsing reads out of the turn.
     text = "I considered Amazon but I'm going with XOM."
     assert resolve_asset(speak_company_names(text, CANDS), CANDS) == "XOM"
+
+
+def test_a_turn_that_commits_first_and_reminisces_after():
+    # Taking the last asset mentioned reads this as a vote for Merck, which is
+    # the opposite of what the sentence says. Seen 5 times in a 966-turn run.
+    text = ("I'm going with Simon Property Group. Its mix of growth and income "
+            "fits my goals, and I'm ready for something new after sticking "
+            "with Merck for a while.")
+    assert resolve_asset(text, CANDS) == "SPG"
+
+
+def test_a_rejected_alternative_is_not_the_choice():
+    assert resolve_asset("I'm picking Amazon over Tesla this week.", CANDS) == "AMZN"
+    assert resolve_asset("I'll take Amazon instead of Tesla.", CANDS) == "AMZN"
+    assert resolve_asset("Verizon rather than Tesla for me.", CANDS) == "VZ"
+
+
+def test_over_inside_a_price_phrase_is_not_a_comparison():
+    # "over" only marks a rejected alternative in the gap between two mentions;
+    # read broadly it would fire on every "up 5% over the past week".
+    text = "Tesla is up 5% over the past week, so I'm going with Tesla."
+    assert resolve_asset(text, CANDS) == "TSLA"
+
+
+def test_a_late_change_of_mind_still_wins():
+    assert resolve_asset(
+        "I considered Amazon but I am going with Exxon Mobil.", CANDS) == "XOM"
+
+
+def test_when_every_mention_looks_backward_the_last_one_stands():
+    # Better a guess than nothing: the turn still has to resolve to something.
+    assert resolve_asset("After all that time with Merck, unlike Tesla.",
+                         CANDS) in {"MRK", "TSLA"}
+
+
+def test_find_assets_positions_line_up_with_the_text():
+    text = "Amazon then Tesla"
+    pairs = find_assets_with_positions(text, CANDS)
+    assert [t for t, _ in pairs] == ["AMZN", "TSLA"]
+    assert text[pairs[0][1]:].startswith("Amazon")
+    assert text[pairs[1][1]:].startswith("Tesla")
