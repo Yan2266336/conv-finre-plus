@@ -22,7 +22,7 @@ from conv_finre_plus.common.questionnaire import (
 
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
-XLSX = "data/questionnaires/IR Stock Questionaires (Responses).xlsx"
+XLSX = "data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx"
 
 
 @pytest.fixture(scope="module")
@@ -138,6 +138,11 @@ def test_questionnaire_calibration_needs_shared_users():
 def test_questionnaire_calibration_on_the_real_cohort(trajectories):
     encoded = encode_risk_features(load_questionnaire(XLSX))
     users = sorted(trajectories)
+    # Questionnaire row i is participant i -- the pairing is positional, so an
+    # out-of-step file must fail loudly here rather than silently mis-attribute
+    # one person's self-report to another's trajectory.
+    assert len(encoded) == len(users), (
+        f"questionnaire has {len(encoded)} rows for {len(users)} participants")
     risk = {u: {k: float(v) for k, v in encoded.iloc[i].items()}
             for i, u in enumerate(users)}
     params = {u: fit_map(trajectories[u], sign="free") for u in users}

@@ -10,6 +10,7 @@ from typing import Dict, List, Optional
 
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
+from ..common.tickers import bare_symbols, speak_company_names
 from ..common.schemas import (
     AdvisorPanel,
     AdvisorTurn,
@@ -41,10 +42,14 @@ def _system_for(mode: str) -> str:
 
 class SingleAgentPipeline:
     def __init__(
-        self, backend: LLMBackend, cache: Optional[ContentCache] = None
+        self,
+        backend: LLMBackend,
+        cache: Optional[ContentCache] = None,
+        max_regenerations: int = 2,
     ) -> None:
         self.backend = backend
         self.cache = cache
+        self.max_regenerations = max_regenerations
 
     def _call(
         self, system: str, bundle: ev.EvidenceBundle,
@@ -106,17 +111,44 @@ class SingleAgentPipeline:
             },
         )
 
-        text = roles.strip_fences(
-            self._call(_system_for(mode), bundle, provenance, salt=f"step{step}")
-        )
-        panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
+        # Asking for company names in the prompt is not enough: compliance
+        # decays as the history grows, and one symbol in the transcript feeds
+        # the next step's evidence, so a single slip propagates. Retry first --
+        # a model-written sentence reads better than a substitution -- and fall
+        # back to rewriting, recorded as a violation rather than hidden.
+        violations: List[str] = []
+        n_regen = 0
+        while True:
+            text = roles.strip_fences(self._call(
+                _system_for(mode), bundle, provenance,
+                salt=f"step{step}" if n_regen == 0 else f"step{step}#regen{n_regen}",
+            ))
+            panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
 
-        user_match = re.search(
-            r"^\s*user\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE
-        )
-        if not user_match:
-            raise ValueError(f"missing user line in single-agent output:\n{text[:500]}")
-        user_msg = user_match.group(1).strip()
+            user_match = re.search(
+                r"^\s*user\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE
+            )
+            if not user_match:
+                raise ValueError(
+                    f"missing user line in single-agent output:\n{text[:500]}")
+            user_msg = user_match.group(1).strip()
+
+            spoken = [user_msg] + [a["msg"] for a in panel_parsed.values()]
+            leaked = sorted({s for line in spoken
+                             for s in bare_symbols(line, ctx.tape_tickers)})
+            if not leaked or n_regen >= self.max_regenerations:
+                break
+            n_regen += 1
+
+        if leaked:
+            violations.append(
+                "spoke ticker symbols instead of company names: "
+                + ", ".join(leaked) + " (rewritten)"
+            )
+            user_msg = speak_company_names(user_msg, ctx.tape_tickers)
+            for advisor in panel_parsed.values():
+                advisor["msg"] = speak_company_names(
+                    advisor["msg"], ctx.tape_tickers)
 
         if mode == "realization":
             choice = ctx.observed_choices[step]
@@ -146,6 +178,6 @@ class SingleAgentPipeline:
             ),
             user_turn=UserTurn(
                 msg=user_msg, choice=choice, choice_source=choice_source),
-            critic=CriticReport(violations=[], n_regenerations=0),
+            critic=CriticReport(violations=violations, n_regenerations=n_regen),
             provenance=provenance,
         )

@@ -1,8 +1,8 @@
 import pytest
 
 from conv_finre_plus.common.tickers import (
-    COMPANY_ALIASES, company_name, find_assets, name_map, resolve_asset,
-    unknown_tickers,
+    COMPANY_ALIASES, bare_symbols, company_name, find_assets, name_map,
+    resolve_asset, speak_company_names, unknown_tickers,
 )
 
 CANDS = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
@@ -76,3 +76,29 @@ def test_aliases_all_resolve_to_their_ticker():
     for ticker, aliases in COMPANY_ALIASES.items():
         for alias in aliases:
             assert resolve_asset(f"I picked {alias}.", [ticker]) == ticker
+
+
+def test_bare_symbols_finds_symbols_but_not_names():
+    assert bare_symbols("I'm going with XOM. Exxon Mobil is steady.", CANDS) == ["XOM"]
+    assert bare_symbols("Amazon and Tesla look good", CANDS) == []
+
+
+def test_bare_symbols_ignores_prices_and_longer_words():
+    assert bare_symbols("the PGA tour costs $230.98", CANDS) == []
+
+
+def test_speak_company_names_rewrites_every_bare_symbol():
+    said = speak_company_names("Stick with TSLA, then VZ.", CANDS)
+    assert said == "Stick with Tesla, then Verizon."
+    assert bare_symbols(said, CANDS) == []
+
+
+def test_speak_company_names_leaves_clean_text_untouched():
+    clean = "Amazon offers growth; Verizon offers stability."
+    assert speak_company_names(clean, CANDS) == clean
+
+
+def test_rewriting_preserves_which_asset_the_text_commits_to():
+    # The rewrite must not change what downstream parsing reads out of the turn.
+    text = "I considered Amazon but I'm going with XOM."
+    assert resolve_asset(speak_company_names(text, CANDS), CANDS) == "XOM"

@@ -4,6 +4,7 @@ import pytest
 
 from conv_finre_plus.common.references import build_reference_views
 from conv_finre_plus.common.schemas import PreferenceEstimate, SnapshotEntry
+from conv_finre_plus.common.tickers import bare_symbols
 from conv_finre_plus.generation.evidence import GenerationContext
 from conv_finre_plus.generation.pipeline_multi import MultiAgentPipeline
 from conv_finre_plus.generation.pipeline_single import SingleAgentPipeline
@@ -11,6 +12,14 @@ from conv_finre_plus.generation.pipeline_single import SingleAgentPipeline
 CANDS = ["AMZN", "TSLA"]
 
 COMBINED = (
+    "utility: A steady pick for you (Amazon).\n"
+    "momentum: Strongest recent run (Tesla).\n"
+    "risk: Calmest name here (Amazon).\n"
+    "user: I'll take Amazon, it feels safer.\n"
+)
+
+# The same turn spoken in ticker symbols, which the pipeline must not emit.
+SYMBOLS = (
     "utility: A steady pick for you (AMZN).\n"
     "momentum: Strongest recent run (TSLA).\n"
     "risk: Calmest name here (AMZN).\n"
@@ -79,7 +88,7 @@ def test_ranks_match_the_reference_views():
 
 def test_simulation_mode_keeps_the_model_choice():
     ctx = _ctx()
-    text = COMBINED.replace("I'll take AMZN, it feels safer.", "I want TSLA.")
+    text = COMBINED.replace("I'll take Amazon, it feels safer.", "I want Tesla.")
     rec = SingleAgentPipeline(OneShotBackend([text])).run_step(
         ctx, step=1, mode="simulation", references=_views(ctx))
     assert rec.user_turn.choice == "TSLA"
@@ -115,3 +124,35 @@ def test_evidence_is_identical_to_the_multi_agent_arm():
     assert single_payload["advisor_view"] == ev.for_advisors(ctx, 1).payload
     assert single_payload["user_view"] == ev.for_user_realizer(
         ctx, 1, "realization").payload
+
+
+def test_a_turn_spoken_in_symbols_is_regenerated_then_rewritten():
+    ctx = _ctx()
+    backend = OneShotBackend([SYMBOLS])
+    rec = SingleAgentPipeline(backend, max_regenerations=2).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert backend.calls == 3, "should retry up to max_regenerations"
+    assert rec.critic.n_regenerations == 2
+    assert rec.critic.violations, "the rewrite must be recorded, not hidden"
+    assert bare_symbols(rec.user_turn.msg, CANDS) == []
+    assert bare_symbols(rec.advisor_panel.utility_advisor.msg, CANDS) == []
+    assert "Amazon" in rec.user_turn.msg
+
+
+def test_a_retry_that_speaks_names_is_kept_without_a_violation():
+    ctx = _ctx()
+    backend = OneShotBackend([SYMBOLS, COMBINED])
+    rec = SingleAgentPipeline(backend, max_regenerations=2).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert backend.calls == 2
+    assert rec.critic.n_regenerations == 1
+    assert rec.critic.violations == []
+
+
+def test_rewriting_does_not_change_the_simulated_choice():
+    ctx = _ctx()
+    rec = SingleAgentPipeline(OneShotBackend([SYMBOLS]), max_regenerations=0).run_step(
+        ctx, step=1, mode="simulation", references=_views(ctx))
+    assert rec.user_turn.choice == "AMZN"

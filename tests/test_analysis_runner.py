@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 import pytest
 
@@ -28,8 +29,10 @@ def test_rq1_report_states_the_degeneracy_counts(tmp_path):
     cfg.output_dir = str(tmp_path)
     AnalysisRunner(cfg).run()
     report = open(os.path.join(cfg.output_dir, cfg.run_name, "report.md")).read()
-    assert "5/10 constrained" in report
-    assert "0/10 sign-free" in report
+    # Cohort size is not fixed, so match the shape of the sentence rather
+    # than one cohort's numbers -- and require the sign-free count to be zero.
+    assert re.search(r"\b[1-9]\d*/(\d+) constrained", report)
+    assert re.search(r"\b0/(\d+) sign-free", report)
 
 
 @needs_harness
@@ -104,7 +107,8 @@ def test_signal_dependence_config_runs_and_maps_ids(tmp_path):
     assert "signal_dependence" in manifest["rqs_run"]
     # every participant must map onto a harness user id, or evaluated models
     # would silently drop out of the join
-    assert manifest["id_map_coverage"] == "10/10"
+    mapped, total = manifest["id_map_coverage"].split("/")
+    assert int(total) > 0 and mapped == total, manifest["id_map_coverage"]
 
     root = os.path.join(cfg.output_dir, cfg.run_name)
     for name in ("signal_dependence.csv", "signal_agreement.csv",

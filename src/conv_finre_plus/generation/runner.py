@@ -197,7 +197,10 @@ class GenerationRunner:
             )
         elif cfg.arch == "single_agent":
             backend = factory(cfg.backends.get("single_agent", {"provider": "mock"}))
-            self.pipeline = SingleAgentPipeline(backend, cache=self.cache)
+            self.pipeline = SingleAgentPipeline(
+                backend, cache=self.cache,
+                max_regenerations=cfg.max_regenerations,
+            )
         else:
             raise ValueError(f"unknown arch {cfg.arch!r}")
 

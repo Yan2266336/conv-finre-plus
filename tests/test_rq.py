@@ -44,7 +44,10 @@ def test_rq1_produces_every_table(trajectories):
     for key in ("cohort_constrained", "cohort_free", "separation",
                 "discriminativeness", "convergence"):
         assert key in result, key
-    assert int(result["cohort_constrained"]["degenerate"].sum()) == 5
+    # The count scales with the cohort (5 of 10, 14 of 42); the contrast is
+    # what RQ1 claims, so that is what is pinned.
+    n = len(result["cohort_constrained"])
+    assert 0 < int(result["cohort_constrained"]["degenerate"].sum()) < n
     assert int(result["cohort_free"]["degenerate"].sum()) == 0
 
 
@@ -266,9 +269,12 @@ def test_rq1_calibration_appears_when_risk_scores_are_supplied(trajectories):
 
     tape, trajs = trajectories
     encoded = encode_risk_features(load_questionnaire(
-        "data/questionnaires/IR Stock Questionaires (Responses).xlsx"))
+        "data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx"))
+    users = sorted(trajs)
+    assert len(encoded) == len(users), (
+        f"questionnaire has {len(encoded)} rows for {len(users)} participants")
     risk = {u: {k: float(v) for k, v in encoded.iloc[i].items()}
-            for i, u in enumerate(sorted(trajs))}
+            for i, u in enumerate(users)}
 
     result = rq1_preference_recoverability(tape, trajs, risk_scores=risk)
     assert "questionnaire_calibration" in result

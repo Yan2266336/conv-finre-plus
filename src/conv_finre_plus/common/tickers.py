@@ -95,3 +95,37 @@ def resolve_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
     """The last candidate mentioned, which is the one being committed to."""
     found = find_assets(text, candidates)
     return found[-1] if found else None
+
+
+def _symbol_pattern(candidates: Sequence[str]) -> re.Pattern:
+    syms = sorted({t.upper() for t in candidates}, key=len, reverse=True)
+    return re.compile(r"(" + "|".join(re.escape(s) for s in syms) + r")")
+
+
+def bare_symbols(text: str, candidates: Sequence[str]) -> List[str]:
+    """Ticker symbols written out as symbols, in order of appearance.
+
+    Case-sensitive on purpose: "PG" is the symbol, "Pg" is a typo of a word,
+    and folding case would flag ordinary prose. Standalone-only, so "$230.98"
+    and "PGA" are not symbols.
+    """
+    if not text or not candidates:
+        return []
+    return [m.group(1) for m in _symbol_pattern(candidates).finditer(text)
+            if _standalone(text, m)]
+
+
+def speak_company_names(text: str, candidates: Sequence[str]) -> str:
+    """Rewrite bare symbols as company names.
+
+    The prompt asks for names and the model mostly complies, but compliance
+    decays as the conversation history grows. This is the deterministic
+    backstop: it guarantees the surface form instead of hoping for it.
+    """
+    if not text or not candidates:
+        return text
+    return _symbol_pattern(candidates).sub(
+        lambda m: (company_name(m.group(1))
+                   if _standalone(text, m) else m.group(1)),
+        text,
+    )
