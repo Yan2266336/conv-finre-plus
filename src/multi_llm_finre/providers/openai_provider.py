@@ -56,10 +56,11 @@ class OpenAIProvider(BaseLLMProvider):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": self.generation.temperature,
             "max_completion_tokens": self.generation.max_output_tokens,
             "timeout": self.generation.timeout_seconds,
         }
+        if self.generation.temperature is not None:
+            chat_kwargs["temperature"] = self.generation.temperature
         if self.generation.top_p is not None:
             chat_kwargs["top_p"] = self.generation.top_p
         if response_format and response_format.get("type") == "json_schema":

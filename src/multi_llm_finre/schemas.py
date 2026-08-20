@@ -23,7 +23,9 @@ RoleName = Literal[
 
 
 class GenerationConfig(BaseModel):
-    temperature: float = 0.2
+    # Nullable: some newer models reject the parameter outright, so a
+    # config can set `temperature: null` to leave it off the request.
+    temperature: Optional[float] = 0.2
     max_output_tokens: int = 600
     timeout_seconds: int = 180
     top_p: Optional[float] = None

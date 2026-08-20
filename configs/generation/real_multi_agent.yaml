@@ -1,7 +1,7 @@
 # Multi-agent realization arm. Per-role models assigned by the author.
-# Four vendors across six roles, which is the point of the arm: the investor is
-# not voiced by the same model that writes the advice, and the critic is not the
-# same model it audits, so neither can wave through its own habits.
+# Three vendors across six roles, which is the point of the arm: the investor is
+# not voiced by the same model that writes the advice, so neither can wave
+# through its own habits.
 #
 # Secrets come from .env (gitignored). Never inline a key here.
 run_name: real_multi_agent
@@ -37,9 +37,12 @@ backends:
   # The three-advisor panel: the heterogeneous, load-bearing role.
   advisors:
     provider: anthropic
-    model: claude-opus-4-5-20251101
+    model: claude-sonnet-5
     api_key: ${ANTHROPIC_API_KEY}
-    generation: {temperature: 0.4, max_output_tokens: 600}
+    # This model rejects `temperature` outright, so it is left off the request.
+    # Its thinking is billed against max_output_tokens and this role only writes
+    # three lines of advice, so it is switched off rather than budgeted for.
+    generation: {temperature: null, reasoning_effort: none, max_output_tokens: 800}
 
   # Speaks as the investor. Kept on a different vendor from the advisors so the
   # user turn is not written by the same model that wrote the advice.
@@ -55,9 +58,9 @@ backends:
   # Audits grounding and leakage. A weak critic silently passes bad turns, so
   # this gets a capable model rather than the cheapest one.
   consistency_critic:
-    provider: google_genai
-    model: gemini-3.5-flash
-    api_key: ${GEMINI_API_KEY}
+    provider: openai
+    model: gpt-4o
+    api_key: ${OPENAI_API_KEY}
     generation: {temperature: 0.0, max_output_tokens: 500}
 
   # Accept or regenerate. Decision only, no content.

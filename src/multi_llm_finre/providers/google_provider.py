@@ -33,7 +33,7 @@ class GoogleGenAIProvider(BaseLLMProvider):
 
         cfg = types.GenerateContentConfig(
             system_instruction=system_prompt,
-            temperature=self.generation.temperature,
+            temperature=self.generation.temperature,  # None leaves it unset
             max_output_tokens=self.generation.max_output_tokens,
             response_mime_type="text/plain",
             thinking_config=types.ThinkingConfig(thinking_level="low"),
