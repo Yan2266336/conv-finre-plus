@@ -129,3 +129,19 @@ def speak_company_names(text: str, candidates: Sequence[str]) -> str:
                    if _standalone(text, m) else m.group(1)),
         text,
     )
+
+
+def spoken_symbols(texts: Sequence[str], candidates: Sequence[str]) -> List[str]:
+    """Symbols spoken anywhere in a turn, deduplicated and sorted.
+
+    Both generation arms enforce company names through this one function: a
+    guard that differed between them would show up in the paired comparison as
+    if it were an effect of the architecture.
+    """
+    return sorted({s for text in texts
+                   for s in bare_symbols(text, candidates)})
+
+
+def name_violation(leaked: Sequence[str]) -> str:
+    return ("spoke ticker symbols instead of company names: "
+            + ", ".join(leaked) + " (rewritten)")

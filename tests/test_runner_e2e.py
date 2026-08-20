@@ -5,7 +5,9 @@ import pytest
 
 from conv_finre_plus.common.config import load_generation_config
 from conv_finre_plus.common.schemas import Conversation
-from conv_finre_plus.generation.runner import GenerationRunner, build_contexts
+from conv_finre_plus.generation.runner import (
+    GenerationRunner, ProviderBackend, build_contexts,
+)
 
 
 def _cfg(tmp_path, name="mock_multi_agent"):
@@ -132,3 +134,43 @@ def test_run_config_txt_does_not_leak_secrets(tmp_path):
             / "RUN_CONFIG.txt").read_text(encoding="utf-8")
     assert "sk-super-secret-value" not in text
     assert "api_key" not in text
+
+
+class _Flaky:
+    """Fails with a transient error a fixed number of times, then succeeds."""
+
+    def __init__(self, failures, error=None):
+        self.failures = failures
+        self.calls = 0
+        self.error = error or RuntimeError("503 UNAVAILABLE. high demand")
+
+    def generate(self, system_prompt, user_prompt):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise self.error
+        return "ok"
+
+
+def test_a_transient_error_is_retried_rather_than_losing_the_run():
+    flaky = _Flaky(failures=2)
+    backend = ProviderBackend(flaky, name="google_genai", model="gemini-3.5-flash",
+                              base_delay=0.0)
+    assert backend.generate("s", "u") == "ok"
+    assert flaky.calls == 3
+
+
+def test_a_permanent_error_is_raised_immediately():
+    flaky = _Flaky(failures=99, error=ValueError("invalid api key"))
+    backend = ProviderBackend(flaky, name="openai", model="gpt-4o", base_delay=0.0)
+    with pytest.raises(ValueError, match="invalid api key"):
+        backend.generate("s", "u")
+    assert flaky.calls == 1, "an auth failure must not be retried five times"
+
+
+def test_retries_are_capped():
+    flaky = _Flaky(failures=99)
+    backend = ProviderBackend(flaky, name="google_genai", model="gemini-3.5-flash",
+                              max_attempts=3, base_delay=0.0)
+    with pytest.raises(RuntimeError):
+        backend.generate("s", "u")
+    assert flaky.calls == 3

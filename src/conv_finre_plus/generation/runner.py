@@ -6,6 +6,7 @@ import json
 import os
 from datetime import datetime
 from dataclasses import dataclass
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -79,22 +80,60 @@ class MockBackend:
         return f"I will go with {choice} this week."
 
 
+# Rate limits and 5xx are routine at this scale, and none of the providers
+# retry on their own. A full run is roughly 5,800 calls spread over four
+# vendors, so without this a single transient blip discards the whole batch.
+_TRANSIENT = (429, 500, 502, 503, 504, 529)
+_TRANSIENT_TEXT = (
+    "rate limit", "overloaded", "unavailable", "timeout", "timed out",
+    "high demand", "temporarily", "connection reset", "connection error",
+    "internal server error", "bad gateway", "try again",
+)
+
+
+def _is_transient(error: Exception) -> bool:
+    for attr in ("status_code", "code", "http_status"):
+        value = getattr(error, attr, None)
+        if isinstance(value, int) and value in _TRANSIENT:
+            return True
+    text = f"{type(error).__name__} {error}".lower()
+    if any(str(code) in text for code in _TRANSIENT):
+        return True
+    return any(marker in text for marker in _TRANSIENT_TEXT)
+
+
 class ProviderBackend:
     """Adapts a multi_llm_finre provider to the pipeline's backend protocol.
 
-    The providers already handle auth, retries and the per-vendor request shape;
-    this only supplies the name/model attributes the cache keys on, so a change
-    of model invalidates cached generations instead of silently reusing them.
+    Supplies the name/model attributes the cache keys on, so a change of model
+    invalidates cached generations instead of silently reusing them, and adds
+    the retry the providers themselves do not do.
     """
 
-    def __init__(self, provider: Any, name: str, model: str) -> None:
+    def __init__(
+        self, provider: Any, name: str, model: str,
+        max_attempts: int = 5, base_delay: float = 2.0,
+    ) -> None:
         self._provider = provider
         self.name = name
         self.model = model
+        self.max_attempts = max_attempts
+        self.base_delay = base_delay
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
-        return self._provider.generate(
-            system_prompt=system_prompt, user_prompt=user_prompt)
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                return self._provider.generate(
+                    system_prompt=system_prompt, user_prompt=user_prompt)
+            except Exception as error:  # noqa: BLE001 - vendor SDKs differ
+                if attempt == self.max_attempts or not _is_transient(error):
+                    raise
+                delay = self.base_delay * (2 ** (attempt - 1))
+                print(f"  [{self.name}/{self.model}] {type(error).__name__}: "
+                      f"retrying in {delay:.0f}s "
+                      f"(attempt {attempt}/{self.max_attempts})", flush=True)
+                time.sleep(delay)
+        raise AssertionError("unreachable")
 
 
 def _default_backend_factory(spec: Dict[str, Any]) -> Any:

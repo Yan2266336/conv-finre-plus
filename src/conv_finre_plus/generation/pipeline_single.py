@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
-from ..common.tickers import bare_symbols, speak_company_names
+from ..common.tickers import name_violation, speak_company_names, spoken_symbols
 from ..common.schemas import (
     AdvisorPanel,
     AdvisorTurn,
@@ -133,18 +133,15 @@ class SingleAgentPipeline:
                     f"missing user line in single-agent output:\n{text[:500]}")
             user_msg = user_match.group(1).strip()
 
-            spoken = [user_msg] + [a["msg"] for a in panel_parsed.values()]
-            leaked = sorted({s for line in spoken
-                             for s in bare_symbols(line, ctx.tape_tickers)})
+            leaked = spoken_symbols(
+                [user_msg] + [a["msg"] for a in panel_parsed.values()],
+                ctx.tape_tickers)
             if not leaked or n_regen >= self.max_regenerations:
                 break
             n_regen += 1
 
         if leaked:
-            violations.append(
-                "spoke ticker symbols instead of company names: "
-                + ", ".join(leaked) + " (rewritten)"
-            )
+            violations.append(name_violation(leaked))
             user_msg = speak_company_names(user_msg, ctx.tape_tickers)
             for advisor in panel_parsed.values():
                 advisor["msg"] = speak_company_names(

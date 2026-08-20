@@ -1,6 +1,7 @@
-# Multi-agent realization arm. Model mix follows configs/uploaded_data_real.yaml;
-# the roles that arm did not have are assigned by responsibility -- the narrator
-# and the coordinator are mechanical, the critic needs to actually catch things.
+# Multi-agent realization arm. Per-role models assigned by the author.
+# Four vendors across six roles, which is the point of the arm: the investor is
+# not voiced by the same model that writes the advice, and the critic is not the
+# same model it audits, so neither can wave through its own habits.
 #
 # Secrets come from .env (gitignored). Never inline a key here.
 run_name: real_multi_agent
@@ -35,25 +36,27 @@ backends:
 
   # The three-advisor panel: the heterogeneous, load-bearing role.
   advisors:
-    provider: openai
-    model: gpt-5.2
-    api_key: ${OPENAI_API_KEY}
-    generation: {reasoning_effort: medium, verbosity: low, max_output_tokens: 600}
+    provider: anthropic
+    model: claude-opus-4-5-20251101
+    api_key: ${ANTHROPIC_API_KEY}
+    generation: {temperature: 0.4, max_output_tokens: 600}
 
   # Speaks as the investor. Kept on a different vendor from the advisors so the
   # user turn is not written by the same model that wrote the advice.
   user_realizer:
     provider: openai_compatible
-    model: deepseek-chat
+    model: deepseek-v4-flash
     api_key: ${DEEPSEEK_API_KEY}
     base_url: https://api.deepseek.com
-    generation: {temperature: 0.5, max_output_tokens: 400}
+    # A reasoning model: its thinking is billed against max_output_tokens, so
+    # this budget covers the reasoning as well as the two-sentence reply.
+    generation: {temperature: 0.5, max_output_tokens: 1500}
 
   # Audits grounding and leakage. A weak critic silently passes bad turns, so
   # this gets a capable model rather than the cheapest one.
   consistency_critic:
     provider: google_genai
-    model: gemini-3.1-pro-preview
+    model: gemini-3.5-flash
     api_key: ${GEMINI_API_KEY}
     generation: {temperature: 0.0, max_output_tokens: 500}
 

@@ -5,6 +5,9 @@ from typing import Dict, List, Optional, Protocol
 
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
+from ..common.tickers import (
+    name_violation, speak_company_names, spoken_symbols,
+)
 from ..common.schemas import (
     AdvisorPanel,
     AdvisorTurn,
@@ -117,9 +120,28 @@ class MultiAgentPipeline:
         self._call("market_narrator", ev.for_market_narrator(ctx, step), provenance)
 
         advisor_bundle = ev.for_advisors(ctx, step)
-        parsed = roles.parse_advisor_panel(
-            self._call("advisors", advisor_bundle, provenance), ctx.tape_tickers
-        )
+        violations: List[str] = []
+
+        # Company names are enforced in code, not left to the prompt: the
+        # instruction loses salience as the history grows, and one symbol in
+        # the transcript feeds the next step's evidence. Retry first, since a
+        # sentence the model wrote reads better than a substitution.
+        for attempt in range(self.max_regenerations + 1):
+            parsed = roles.parse_advisor_panel(
+                self._call("advisors", advisor_bundle, provenance,
+                           salt="" if attempt == 0 else f"step{step}#names{attempt}"),
+                ctx.tape_tickers,
+            )
+            leaked = spoken_symbols(
+                [a["msg"] for a in parsed.values()], ctx.tape_tickers)
+            if not leaked:
+                break
+        if leaked:
+            violations.append("advisors " + name_violation(leaked))
+            for advisor in parsed.values():
+                advisor["msg"] = speak_company_names(
+                    advisor["msg"], ctx.tape_tickers)
+
         panel = AdvisorPanel(
             utility_advisor=AdvisorTurn(
                 msg=parsed["utility_advisor"]["msg"], rank=references.utility_rank),
@@ -129,7 +151,6 @@ class MultiAgentPipeline:
                 msg=parsed["safety_advisor"]["msg"], rank=references.safety_rank),
         )
 
-        violations: List[str] = []
         n_regen = 0
         user_bundle = ev.for_user_realizer(ctx, step, mode)
         user_parsed: Dict[str, str] = {}
@@ -137,7 +158,9 @@ class MultiAgentPipeline:
         while True:
             user_parsed = roles.parse_user_turn(
                 self._call("user_realizer", user_bundle, provenance,
-                           salt=f"step{step}#{n_regen}"),
+                           salt=f"step{step}#{n_regen}",
+                           system_override=roles.system_prompt("user_realizer")
+                           + roles.decision_instruction(mode)),
                 ctx.tape_tickers,
             )
 
@@ -152,12 +175,18 @@ class MultiAgentPipeline:
                            provenance, salt=f"step{step}#{n_regen}")
             )
 
-            if decision["accept"] and critique["ok"]:
+            leaked = spoken_symbols([user_parsed["msg"]], ctx.tape_tickers)
+            if decision["accept"] and critique["ok"] and not leaked:
                 break
             violations.extend(critique["violations"])
             if n_regen >= self.max_regenerations:
                 break
             n_regen += 1
+
+        if leaked:
+            violations.append("user " + name_violation(leaked))
+            user_parsed["msg"] = speak_company_names(
+                user_parsed["msg"], ctx.tape_tickers)
 
         if mode == "realization":
             choice = ctx.observed_choices[step]

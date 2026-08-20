@@ -39,4 +39,22 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if response_format and response_format.get("type") == "json_schema":
             kwargs["response_format"] = response_format
         response = self.client.chat.completions.create(**kwargs)
-        return response.choices[0].message.content or ""
+        choice = response.choices[0]
+        content = choice.message.content or ""
+        if not content.strip():
+            # Reasoning models bill their thinking against max_tokens, so a
+            # budget sized for the answer alone comes back empty. Returning ""
+            # here makes that surface as a parse error several layers up, which
+            # points at the wrong thing entirely.
+            usage = getattr(response, "usage", None)
+            details = getattr(usage, "completion_tokens_details", None)
+            reasoning = getattr(details, "reasoning_tokens", None)
+            raise RuntimeError(
+                f"{self.model_name} returned no content "
+                f"(finish_reason={choice.finish_reason}, "
+                f"max_tokens={self.generation.max_output_tokens}, "
+                f"reasoning_tokens={reasoning}). "
+                "If this is a reasoning model, raise max_output_tokens: the "
+                "thinking tokens are charged against the same budget."
+            )
+        return content

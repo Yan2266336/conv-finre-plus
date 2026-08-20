@@ -73,6 +73,9 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
     ),
     "user_realizer": (
         "You are the investor in a longitudinal advisory conversation. "
+        "Speak in the first person as the client, about your own money. You are "
+        "not the advisor: never address the reader as 'you', never give advice, "
+        "and never caution anyone about their risk tolerance. "
         "Your reasoning can be subjective, emotional, pragmatic, or inconsistent. "
         "You must stay consistent with your recorded behaviour and profile. "
         "Vary your wording between steps; do not reuse the same sentence frame. "
@@ -84,6 +87,12 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "Check factual grounding against the market snapshot, temporal order, "
         "role consistency, whether the recorded action was altered, and whether "
         "any hidden benchmark variable leaked. Do not introduce new content. "
+        "Three failures matter most and are easy to miss. Flag it if the draft "
+        "does not plainly commit to the asset given as 'recorded_choice'; if it "
+        "is written in the advisor's voice rather than the investor's own (it "
+        "addresses the reader as 'you', dispenses advice, or comments on the "
+        "reader's risk tolerance); or if it names any asset by ticker symbol "
+        "instead of company name. "
         "Flag a leak if the draft mentions any of these: "
         + ", ".join(FORBIDDEN_TERMS) + ". "
         'Return a JSON object exactly like {"ok": true, "violations": []}. '
@@ -103,11 +112,12 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
 # ticker the advisors pushed, leaving the text contradicting the label.
 REALIZATION_DECISION = (
     "The investor has ALREADY made this decision. Your job is only to voice it. "
-    "The user line MUST commit to the ticker given as 'recorded_choice' -- write "
-    "the ticker symbol itself, not the company name, exactly once and in plain "
-    "prose, and treat it as settled rather than as something "
-    "still under consideration. Do not hedge, do not defer, do not say you will "
-    "think about it. Do not repeat the ticker in parentheses; that formatting "
+    "The user line MUST commit to the asset given as 'recorded_choice' -- name "
+    "it by COMPANY NAME, the way people actually talk about stocks, exactly "
+    "once and in plain prose, and treat it as settled rather than as something "
+    "still under consideration. Never write its ticker symbol. "
+    "Do not hedge, do not defer, do not say you will "
+    "think about it. Do not repeat the name in parentheses; that formatting "
     "belongs to the advisors, not to the investor. If the choice differs from "
     "what the advisors recommended, give a short human reason for overriding "
     "them. "
@@ -202,6 +212,33 @@ def parse_user_turn(text: str, candidates: List[str]) -> Dict[str, str]:
     return {"msg": body, "choice": extract_ticker(body, candidates) or ""}
 
 
+def _violation_strings(value: Any) -> List[str]:
+    """Flatten whatever shape a critic used into a list of strings.
+
+    Six roles run on four vendors here, and they do not agree on how to write
+    a list of problems: some give strings, some give [code, explanation] pairs,
+    some give objects. The schema stores strings, so normalise rather than let
+    one vendor's habit fail the run.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [" ".join(f"{k}={v}" for k, v in value.items())]
+    if isinstance(value, (list, tuple)):
+        out: List[str] = []
+        for item in value:
+            if isinstance(item, (list, tuple)):
+                out.append(": ".join(str(x) for x in item))
+            elif isinstance(item, dict):
+                out.extend(_violation_strings(item))
+            elif str(item).strip():
+                out.append(str(item))
+        return out
+    return [str(value)]
+
+
 def parse_critique(text: str) -> Dict[str, Any]:
     body = strip_fences(text)
     try:
@@ -210,7 +247,8 @@ def parse_critique(text: str) -> Dict[str, Any]:
         return {"ok": False, "violations": [f"critic output was not JSON: {body[:200]}"]}
     if not isinstance(obj, dict) or "ok" not in obj:
         return {"ok": False, "violations": [f"critic output missing 'ok': {body[:200]}"]}
-    return {"ok": bool(obj["ok"]), "violations": list(obj.get("violations", []))}
+    return {"ok": bool(obj["ok"]),
+            "violations": _violation_strings(obj.get("violations"))}
 
 
 def parse_coordinator(text: str) -> Dict[str, Any]:

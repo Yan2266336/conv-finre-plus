@@ -2,12 +2,20 @@ import pytest
 
 from conv_finre_plus.common.references import build_reference_views
 from conv_finre_plus.common.schemas import PreferenceEstimate, SnapshotEntry
+from conv_finre_plus.common.tickers import spoken_symbols
 from conv_finre_plus.generation.evidence import GenerationContext
 from conv_finre_plus.generation.pipeline_multi import MultiAgentPipeline, ScriptedBackend
 
 CANDS = ["AMZN", "TSLA"]
 
 ADVISORS_OK = (
+    "utility: A steady pick for you (Amazon).\n"
+    "momentum: Strongest recent run (Tesla).\n"
+    "risk: Calmest name here (Amazon).\n"
+)
+
+# The same panel spoken in ticker symbols, which the pipeline must not emit.
+ADVISORS_SYMBOLS = (
     "utility: A steady pick for you (AMZN).\n"
     "momentum: Strongest recent run (TSLA).\n"
     "risk: Calmest name here (AMZN).\n"
@@ -40,12 +48,14 @@ def _views(ctx):
                                  lam_c=0.2, gam_c=0.1, lam_f=0.2, gam_f=0.1)
 
 
-def _pipeline(user_msgs, critiques, coords=None, max_regenerations=2):
+def _pipeline(user_msgs, critiques, coords=None, max_regenerations=2,
+              advisors=None):
     return MultiAgentPipeline(
         backends={
             "profile_interpreter": ScriptedBackend({"profile_interpreter": ["cues"]}),
             "market_narrator": ScriptedBackend({"market_narrator": ["narration"]}),
-            "advisors": ScriptedBackend({"advisors": [ADVISORS_OK] * 6}),
+            "advisors": ScriptedBackend(
+                {"advisors": (advisors or [ADVISORS_OK]) * 6}),
             "user_realizer": ScriptedBackend({"user_realizer": user_msgs}),
             "consistency_critic": ScriptedBackend({"consistency_critic": critiques}),
             "coordinator": ScriptedBackend({"coordinator": coords or [OK_COORD] * 6}),
@@ -56,7 +66,7 @@ def _pipeline(user_msgs, critiques, coords=None, max_regenerations=2):
 
 def test_clean_step_produces_a_valid_record():
     ctx = _ctx()
-    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+    rec = _pipeline(["I'll take Amazon."], [OK_CRITIQUE]).run_step(
         ctx, step=1, mode="realization", references=_views(ctx))
 
     assert rec.step == 1
@@ -70,7 +80,7 @@ def test_clean_step_produces_a_valid_record():
 def test_advisor_ranks_come_from_the_reference_views():
     ctx = _ctx()
     views = _views(ctx)
-    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+    rec = _pipeline(["I'll take Amazon."], [OK_CRITIQUE]).run_step(
         ctx, step=1, mode="realization", references=views)
     assert rec.advisor_panel.utility_advisor.rank == views.utility_rank
     assert rec.advisor_panel.momentum_advisor.rank == views.momentum_rank
@@ -79,14 +89,14 @@ def test_advisor_ranks_come_from_the_reference_views():
 
 def test_realization_mode_forces_the_recorded_choice():
     ctx = _ctx()
-    rec = _pipeline(["Actually I want TSLA."], [OK_CRITIQUE]).run_step(
+    rec = _pipeline(["Actually I want Tesla."], [OK_CRITIQUE]).run_step(
         ctx, step=1, mode="realization", references=_views(ctx))
     assert rec.user_turn.choice == "AMZN"
 
 
 def test_simulation_mode_keeps_the_model_choice():
     ctx = _ctx()
-    rec = _pipeline(["I want TSLA."], [OK_CRITIQUE]).run_step(
+    rec = _pipeline(["I want Tesla."], [OK_CRITIQUE]).run_step(
         ctx, step=1, mode="simulation", references=_views(ctx))
     assert rec.user_turn.choice == "TSLA"
     assert rec.user_turn.choice_source == "simulated"
@@ -95,32 +105,32 @@ def test_simulation_mode_keeps_the_model_choice():
 def test_critic_rejection_triggers_regeneration():
     ctx = _ctx()
     pipe = _pipeline(
-        user_msgs=["My lambda is 0.2 so AMZN.", "I'll take AMZN."],
+        user_msgs=["My lambda is 0.2 so Amazon.", "I'll take Amazon."],
         critiques=['{"ok": false, "violations": ["hidden parameter leaked"]}',
                    OK_CRITIQUE],
     )
     rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
     assert rec.critic.n_regenerations == 1
-    assert rec.user_turn.msg == "I'll take AMZN."
+    assert rec.user_turn.msg == "I'll take Amazon."
     assert "hidden parameter leaked" in rec.critic.violations
 
 
 def test_coordinator_rejection_alone_also_triggers_regeneration():
     ctx = _ctx()
     pipe = _pipeline(
-        user_msgs=["draft one AMZN", "draft two AMZN"],
+        user_msgs=["draft one Amazon", "draft two Amazon"],
         critiques=[OK_CRITIQUE, OK_CRITIQUE],
         coords=['{"accept": false, "reason": "tone"}', OK_COORD],
     )
     rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
     assert rec.critic.n_regenerations == 1
-    assert rec.user_turn.msg == "draft two AMZN"
+    assert rec.user_turn.msg == "draft two Amazon"
 
 
 def test_regeneration_is_capped_and_violations_are_kept():
     ctx = _ctx()
     pipe = _pipeline(
-        user_msgs=["bad AMZN"] * 6,
+        user_msgs=["bad Amazon"] * 6,
         critiques=['{"ok": false, "violations": ["nope"]}'] * 6,
         coords=['{"accept": false, "reason": "retry"}'] * 6,
         max_regenerations=2,
@@ -143,7 +153,7 @@ def test_onboarding_is_parsed_into_turns():
 
 def test_provenance_records_every_role_call():
     ctx = _ctx()
-    rec = _pipeline(["I'll take AMZN."], [OK_CRITIQUE]).run_step(
+    rec = _pipeline(["I'll take Amazon."], [OK_CRITIQUE]).run_step(
         ctx, step=1, mode="realization", references=_views(ctx))
     roles_seen = {call.role for call in rec.provenance}
     assert {"market_narrator", "advisors", "user_realizer",
@@ -153,3 +163,80 @@ def test_provenance_records_every_role_call():
 def test_missing_backend_raises():
     with pytest.raises(ValueError, match="missing backends"):
         MultiAgentPipeline(backends={"advisors": ScriptedBackend({"advisors": ["x"]})})
+
+
+def test_advisors_speaking_symbols_are_retried_then_rewritten():
+    ctx = _ctx()
+    rec = _pipeline(["I'll take Amazon."], [OK_CRITIQUE],
+                    advisors=[ADVISORS_SYMBOLS]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert any("advisors" in v for v in rec.critic.violations)
+    assert spoken_symbols(
+        [rec.advisor_panel.utility_advisor.msg,
+         rec.advisor_panel.momentum_advisor.msg,
+         rec.advisor_panel.safety_advisor.msg], CANDS) == []
+    assert "Amazon" in rec.advisor_panel.utility_advisor.msg
+
+
+def test_a_user_turn_in_symbols_is_regenerated_even_when_the_critic_accepts():
+    # The critic and coordinator both pass it; the name rule is enforced in
+    # code, so it must still be regenerated rather than waved through.
+    ctx = _ctx()
+    rec = _pipeline(["I'll take AMZN.", "I'll take Amazon."],
+                    [OK_CRITIQUE, OK_CRITIQUE]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert rec.critic.n_regenerations == 1
+    assert rec.user_turn.msg == "I'll take Amazon."
+    assert rec.critic.violations == []
+
+
+def test_a_user_turn_that_keeps_leaking_is_rewritten_and_recorded():
+    ctx = _ctx()
+    rec = _pipeline(["I'll take AMZN."] * 4, [OK_CRITIQUE] * 4,
+                    max_regenerations=2).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+
+    assert rec.critic.n_regenerations == 2
+    assert any("user" in v for v in rec.critic.violations)
+    assert spoken_symbols([rec.user_turn.msg], CANDS) == []
+    assert rec.user_turn.msg == "I'll take Amazon."
+
+
+def test_both_arms_give_the_user_realizer_the_same_decision_instruction():
+    """The arms differ by architecture only.
+
+    The multi-agent arm once omitted this instruction while the single-agent
+    arm included it, which is not an architectural difference -- it made the
+    investor hedge and speak in the advisor's voice, and it would have shown up
+    in the paired comparison as if the architecture had caused it.
+    """
+    from conv_finre_plus.generation import roles
+    from conv_finre_plus.generation.pipeline_single import _system_for
+
+    for mode in ("realization", "simulation"):
+        instruction = roles.decision_instruction(mode)
+        assert instruction in _system_for(mode)
+
+        seen = {}
+        pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
+        original = pipe._call
+
+        def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+            seen[role] = system_override or roles.system_prompt(role)
+            return _o(role, bundle, provenance, salt=salt,
+                      system_override=system_override)
+
+        pipe._call = spy
+        ctx = _ctx()
+        pipe.run_step(ctx, step=1, mode=mode, references=_views(ctx))
+        assert instruction in seen["user_realizer"], mode
+
+
+def test_the_realization_instruction_asks_for_the_company_name():
+    from conv_finre_plus.generation.roles import REALIZATION_DECISION
+
+    lowered = REALIZATION_DECISION.lower()
+    assert "company name" in lowered
+    assert "ticker symbol itself" not in lowered

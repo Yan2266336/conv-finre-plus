@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from conv_finre_plus.generation.evidence import EvidenceBundle
@@ -156,3 +157,18 @@ def test_render_user_prompt_includes_the_payload():
     text = render_user_prompt(EvidenceBundle(role="market_narrator",
                                              payload={"step": 3}))
     assert "step" in text and "3" in text
+
+
+def test_critic_violations_are_normalised_across_vendor_formats():
+    # Four vendors write "a list of problems" four different ways; the schema
+    # stores strings, so none of these shapes may fail the run.
+    def viol(value):
+        return parse_critique(json.dumps({"ok": False, "violations": value}))["violations"]
+
+    assert viol(["a", "b"]) == ["a", "b"]
+    assert viol([["recorded_action_altered", "the choice is Verizon"]]) == [
+        "recorded_action_altered: the choice is Verizon"]
+    assert viol("single") == ["single"]
+    assert viol([{"code": "x", "why": "y"}]) == ["code=x why=y"]
+    assert viol(None) == []
+    assert all(isinstance(v, str) for v in viol([["a", "b"], "c", {"d": 1}]))
