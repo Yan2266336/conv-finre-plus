@@ -152,7 +152,12 @@ class MultiAgentPipeline:
         )
 
         n_regen = 0
-        user_bundle = ev.for_user_realizer(ctx, step, mode)
+        # The investor answers the advice that was just given, so the panel's
+        # prose goes into their evidence -- never its ranks, which are labels.
+        user_bundle = ev.for_user_realizer(
+            ctx, step, mode,
+            advisor_msgs={role: advisor["msg"] for role, advisor in parsed.items()},
+        )
         user_parsed: Dict[str, str] = {}
 
         while True:

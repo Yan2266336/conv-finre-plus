@@ -124,3 +124,27 @@ def test_critic_and_coordinator_carry_the_draft():
     coord = for_coordinator(ctx, step=3, draft={"user_msg": "x"},
                             critique={"violations": ["bad"]})
     assert coord.payload["critique"]["violations"] == ["bad"]
+
+
+def test_the_investor_sees_the_advice_they_are_answering():
+    ctx = _ctx()
+    msgs = {"utility_advisor": "I'd point you toward Verizon.",
+            "momentum_advisor": "Tesla is the strongest trend.",
+            "safety_advisor": "Exxon Mobil is the calmest name."}
+    bundle = for_user_realizer(ctx, 1, "realization", advisor_msgs=msgs)
+    assert bundle.payload["advice_this_step"] == msgs
+
+
+def test_the_investor_never_sees_the_reference_ranks():
+    # The panel's ranks are the views the benchmark scores against; handing
+    # them to the user role would leak the labels into their own evidence.
+    ctx = _ctx()
+    with pytest.raises(EvidenceViolation, match="prose only"):
+        for_user_realizer(ctx, 1, "realization",
+                          advisor_msgs={"utility_advisor": ["AMZN", "TSLA"]})
+
+
+def test_advice_is_absent_when_none_is_supplied():
+    ctx = _ctx()
+    bundle = for_user_realizer(ctx, 1, "realization")
+    assert "advice_this_step" not in bundle.payload

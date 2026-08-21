@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from conv_finre_plus.common.references import build_reference_views
@@ -240,3 +241,31 @@ def test_the_realization_instruction_asks_for_the_company_name():
     lowered = REALIZATION_DECISION.lower()
     assert "company name" in lowered
     assert "ticker symbol itself" not in lowered
+
+
+def test_the_user_role_is_given_the_panel_that_was_just_written():
+    """The rendered dialogue is advice followed by a reply.
+
+    Until the panel was passed through, that reply was generated without it --
+    the investor answered advice they had never seen.
+    """
+    from conv_finre_plus.generation import roles
+
+    seen = {}
+    pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
+    original = pipe._call
+
+    def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+        seen[role] = bundle.payload
+        return _o(role, bundle, provenance, salt=salt,
+                  system_override=system_override)
+
+    pipe._call = spy
+    ctx = _ctx()
+    pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+
+    advice = seen["user_realizer"]["advice_this_step"]
+    assert set(advice) == {"utility_advisor", "momentum_advisor", "safety_advisor"}
+    assert "steady" in advice["utility_advisor"]
+    # Ranks are the labels the benchmark scores against and must not travel.
+    assert "rank" not in json.dumps(seen["user_realizer"])

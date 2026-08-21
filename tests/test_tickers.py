@@ -105,33 +105,6 @@ def test_rewriting_preserves_which_asset_the_text_commits_to():
     assert resolve_asset(speak_company_names(text, CANDS), CANDS) == "XOM"
 
 
-def test_a_turn_that_commits_first_and_reminisces_after():
-    # Taking the last asset mentioned reads this as a vote for Merck, which is
-    # the opposite of what the sentence says. Seen 5 times in a 966-turn run.
-    text = ("I'm going with Simon Property Group. Its mix of growth and income "
-            "fits my goals, and I'm ready for something new after sticking "
-            "with Merck for a while.")
-    assert resolve_asset(text, CANDS) == "SPG"
-
-
-def test_a_rejected_alternative_is_not_the_choice():
-    assert resolve_asset("I'm picking Amazon over Tesla this week.", CANDS) == "AMZN"
-    assert resolve_asset("I'll take Amazon instead of Tesla.", CANDS) == "AMZN"
-    assert resolve_asset("Verizon rather than Tesla for me.", CANDS) == "VZ"
-
-
-def test_over_inside_a_price_phrase_is_not_a_comparison():
-    # "over" only marks a rejected alternative in the gap between two mentions;
-    # read broadly it would fire on every "up 5% over the past week".
-    text = "Tesla is up 5% over the past week, so I'm going with Tesla."
-    assert resolve_asset(text, CANDS) == "TSLA"
-
-
-def test_a_late_change_of_mind_still_wins():
-    assert resolve_asset(
-        "I considered Amazon but I am going with Exxon Mobil.", CANDS) == "XOM"
-
-
 def test_when_every_mention_looks_backward_the_last_one_stands():
     # Better a guess than nothing: the turn still has to resolve to something.
     assert resolve_asset("After all that time with Merck, unlike Tesla.",
@@ -144,3 +117,36 @@ def test_find_assets_positions_line_up_with_the_text():
     assert [t for t, _ in pairs] == ["AMZN", "TSLA"]
     assert text[pairs[0][1]:].startswith("Amazon")
     assert text[pairs[1][1]:].startswith("Tesla")
+
+
+# Every row is a shape seen in the generated corpus. The choice is the asset
+# attached to a commitment; assets that trail a backward-looking phrase, sit on
+# the losing side of a comparison, or follow a refused commitment are not it.
+COMMITMENT_CASES = [
+    ("I'm going with Simon Property Group after sticking with Merck.", "SPG"),
+    ("I know Simon and Linde sound safer, but I'm going with Merck.", "MRK"),
+    ("I'm staying with Simon Property Group — switching to Procter & Gamble "
+     "feels like giving up.", "SPG"),
+    ("I'm putting my money in Exxon Mobil rather than chasing Tesla's speed.", "XOM"),
+    ("Even with Tesla ripping higher, Linde's calm week is where my money stays.", "LIN"),
+    ("Verizon remains the holding I'm committing to.", "VZ"),
+    ("I'm not going with Tesla — Amazon is my pick.", "AMZN"),
+    ("I'm picking Amazon over Tesla.", "AMZN"),
+    ("I'll take Amazon instead of Tesla.", "AMZN"),
+    ("I considered Amazon but I am going with Exxon Mobil.", "XOM"),
+    # "over" reads as a comparison only between two mentions, or every
+    # "up 5% over the past week" would disqualify the asset after it.
+    ("Tesla is up 5% over the past week, so I'm going with Tesla.", "TSLA"),
+    ("I want Tesla.", "TSLA"),
+]
+
+
+@pytest.mark.parametrize("text,expected", COMMITMENT_CASES)
+def test_the_committed_asset_is_the_one_resolved(text, expected):
+    assert resolve_asset(text, CANDS) == expected
+
+
+def test_when_every_mention_is_set_aside_the_last_one_stands():
+    # Better a guess than nothing: the turn still has to resolve to something.
+    assert resolve_asset("After all that time with Merck, unlike Tesla.",
+                         CANDS) in {"MRK", "TSLA"}

@@ -6,7 +6,7 @@ physically cannot receive data it is forbidden to see (spec §5.2).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..common.cache import content_hash
 from ..common.schemas import PreferenceEstimate, SnapshotEntry
@@ -107,11 +107,29 @@ def for_advisors(ctx: GenerationContext, step: int) -> EvidenceBundle:
     )
 
 
-def for_user_realizer(ctx: GenerationContext, step: int, mode: str) -> EvidenceBundle:
+def for_user_realizer(
+    ctx: GenerationContext,
+    step: int,
+    mode: str,
+    advisor_msgs: Optional[Dict[str, str]] = None,
+) -> EvidenceBundle:
+    """Evidence for the investor's turn.
+
+    `advisor_msgs` is the advice this turn is answering. Without it the
+    investor replies to advice they never saw, which is exactly what the
+    rendered dialogue claims is happening. Only the prose is passed: the
+    panel's `rank` fields are the reference views the benchmark scores
+    against, so handing them to the user role would leak the labels into the
+    dialogue that is supposed to be evidence for them.
+    """
     _require_step(ctx, step)
     if mode not in {"realization", "simulation"}:
         raise EvidenceViolation(
             f"unknown mode {mode!r}; expected 'realization' or 'simulation'"
+        )
+    if advisor_msgs and any(not isinstance(v, str) for v in advisor_msgs.values()):
+        raise EvidenceViolation(
+            "advisor_msgs must carry prose only; ranks are labels, not dialogue"
         )
 
     payload: Dict[str, Any] = {
@@ -127,6 +145,8 @@ def for_user_realizer(ctx: GenerationContext, step: int, mode: str) -> EvidenceB
         "past_choices": {s: company_name(a)
                          for s, a in ctx.observed_choices.items() if s < step},
     }
+    if advisor_msgs:
+        payload["advice_this_step"] = dict(advisor_msgs)
     if mode == "realization":
         if step not in ctx.observed_choices:
             raise EvidenceViolation(

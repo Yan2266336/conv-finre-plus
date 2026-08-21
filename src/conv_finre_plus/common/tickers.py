@@ -116,6 +116,41 @@ _PASSED_OVER = ("over", "instead of", "rather than", "not", "versus", "vs",
                 "and away from", "in place of")
 _COMPARISON_GAP = 25
 
+# Phrases that mark the asset being chosen. Some lead it ("going with Merck"),
+# some trail it ("Verizon is the one I'm holding"), so both sides are checked.
+_COMMIT_BEFORE = (
+    "going with", "go with", "staying with", "stay with", "sticking with",
+    "stick with", "putting my money in", "putting my money on", "money in",
+    "money on", "i'll take", "ill take", "i am taking", "i'm taking",
+    "picking", "i pick", "choosing", "i choose", "buying", "i buy",
+    "settling on", "settle on", "my pick is", "投", "continuing with",
+    "staying in", "moving into", "switching to",
+)
+_COMMIT_AFTER = (
+    "is the one", "is where", "is my pick", "it is", "'s the one",
+    "is the name", "gets my money", "is where my money",
+)
+_COMMIT_BEFORE_WINDOW = 30
+_COMMIT_AFTER_WINDOW = 20
+
+
+_NEGATORS = (" not ", "n't ", " never ", " no ")
+
+
+def _negated(before: str, cue: str) -> bool:
+    """Is the commitment refused? 'not chasing Merck or switching to Exxon.'"""
+    head = before[:before.rindex(cue)]
+    return any(neg in f" {head} " for neg in _NEGATORS)
+
+
+def _has_commitment(text: str, start: int, end: int) -> bool:
+    before = text[max(0, start - _COMMIT_BEFORE_WINDOW):start].lower()
+    after = text[end:end + _COMMIT_AFTER_WINDOW].lower()
+    for cue in _COMMIT_BEFORE:
+        if cue in before and not _negated(before, cue):
+            return True
+    return any(cue in after for cue in _COMMIT_AFTER)
+
 
 def _is_reminiscence(text: str, start: int) -> bool:
     window = text[max(0, start - _LOOKBACK_WINDOW):start].lower()
@@ -132,22 +167,36 @@ def _is_passed_over(text: str, start: int, prev_end: int) -> bool:
 def resolve_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
     """The candidate this text commits to.
 
-    Normally that is the last one mentioned, but a turn often commits first and
-    reminisces afterwards, so mentions that trail a backward-looking phrase are
-    set aside. If every mention is a look back, the last one stands -- better a
-    guess than nothing.
+    An investor's turn names the asset they chose and then, often, the ones
+    they passed over: "I'm going with Merck -- it doesn't feel as wild as
+    Tesla." Neither the first nor the last mention is reliably the choice, so
+    what is looked for is the mention attached to a commitment ("going with",
+    "staying with", "is the one"), which may sit on either side of it.
+    Mentions trailing a backward-looking or dismissive phrase are set aside.
+    When nothing commits, the last mention stands -- the turn has to resolve
+    to something.
     """
     mentions = find_assets_with_positions(text, candidates)
     if not mentions:
         return None
-    forward, prev_end = [], -1
+
+    committed, plain, prev_end = [], [], -1
     for ticker, start in mentions:
-        if not _is_reminiscence(text, start) and not _is_passed_over(
-            text, start, prev_end
-        ):
-            forward.append(ticker)
-        prev_end = start + len(ticker)
-    return forward[-1] if forward else mentions[-1][0]
+        end = start + len(ticker)
+        rejected = (_is_reminiscence(text, start)
+                    or _is_passed_over(text, start, prev_end))
+        prev_end = end
+        if rejected:
+            continue
+        if _has_commitment(text, start, end):
+            committed.append(ticker)
+        else:
+            plain.append(ticker)
+    if committed:
+        return committed[0]
+    if plain:
+        return plain[-1]
+    return mentions[-1][0]
 
 
 def _symbol_pattern(candidates: Sequence[str]) -> re.Pattern:
