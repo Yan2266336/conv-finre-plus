@@ -91,12 +91,23 @@ _TRANSIENT_TEXT = (
 )
 
 
+# A 429 usually means "slow down", but it also carries "you are out of
+# credits", which no amount of backing off will fix. Waiting through five
+# attempts there only delays the failure and buries its cause in the log.
+_PERMANENT_TEXT = (
+    "insufficient_quota", "credit_balance_exhausted", "no credits remaining",
+    "exceeded your current quota", "billing", "payment required",
+)
+
+
 def _is_transient(error: Exception) -> bool:
+    text = f"{type(error).__name__} {error}".lower()
+    if any(marker in text for marker in _PERMANENT_TEXT):
+        return False
     for attr in ("status_code", "code", "http_status"):
         value = getattr(error, attr, None)
         if isinstance(value, int) and value in _TRANSIENT:
             return True
-    text = f"{type(error).__name__} {error}".lower()
     if any(str(code) in text for code in _TRANSIENT):
         return True
     return any(marker in text for marker in _TRANSIENT_TEXT)

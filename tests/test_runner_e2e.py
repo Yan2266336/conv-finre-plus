@@ -174,3 +174,24 @@ def test_retries_are_capped():
     with pytest.raises(RuntimeError):
         backend.generate("s", "u")
     assert flaky.calls == 3
+
+
+def test_running_out_of_credits_is_not_retried():
+    # A 429 usually means "slow down", but this one will not clear by waiting.
+    error = RuntimeError(
+        "Error code: 429 - {'error': {'message': 'You have no credits "
+        "remaining.', 'type': 'insufficient_quota', "
+        "'code': 'credit_balance_exhausted'}}")
+    flaky = _Flaky(failures=99, error=error)
+    backend = ProviderBackend(flaky, name="openai", model="gpt-4o", base_delay=0.0)
+    with pytest.raises(RuntimeError):
+        backend.generate("s", "u")
+    assert flaky.calls == 1, "backing off cannot conjure credits"
+
+
+def test_an_ordinary_rate_limit_is_still_retried():
+    error = RuntimeError("Error code: 429 - rate limit exceeded, please slow down")
+    flaky = _Flaky(failures=1, error=error)
+    backend = ProviderBackend(flaky, name="openai", model="gpt-4o", base_delay=0.0)
+    assert backend.generate("s", "u") == "ok"
+    assert flaky.calls == 2
