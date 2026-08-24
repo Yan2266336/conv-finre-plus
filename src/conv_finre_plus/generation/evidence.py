@@ -92,19 +92,32 @@ def for_market_narrator(ctx: GenerationContext, step: int) -> EvidenceBundle:
     )
 
 
-def for_advisors(ctx: GenerationContext, step: int) -> EvidenceBundle:
-    """Advisors are the only role allowed to see the latent preference."""
+def for_advisors(
+    ctx: GenerationContext,
+    step: int,
+    top_picks: Optional[Dict[str, str]] = None,
+) -> EvidenceBundle:
+    """Advisors are the only role allowed to see the latent preference.
+
+    `top_picks` is the asset at the head of each advisor's own reference
+    ranking, by company name. Each advisor is the voice of one ranking, so
+    letting it reason its own way to a favourite produced prose that argued for
+    one asset while the ranking stored beside it began with another -- the
+    utility advisor named its own top asset in under a quarter of steps.
+    Ranking a ten-asset utility function by eye is not something to leave to
+    the model when the answer is already computed.
+    """
     _require_step(ctx, step)
-    return EvidenceBundle(
-        role="advisors",
-        payload={
+    payload = {
             "step": step,
             "candidates": _candidate_names(ctx),
             "snapshot": _named_snapshot(ctx.snapshots_by_step[step]),
             "preference": ctx.preference.model_dump(),
             "history": list(ctx.step_history),
-        },
-    )
+    }
+    if top_picks:
+        payload["your_pick"] = dict(top_picks)
+    return EvidenceBundle(role="advisors", payload=payload)
 
 
 def for_user_realizer(

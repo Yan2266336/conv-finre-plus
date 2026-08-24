@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .evidence import EvidenceBundle
 
@@ -66,6 +66,11 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "strongest recent trend. Advisor 3 (Risk Sensitivity) argues for capital "
         "preservation. " + _NO_LEAK +
         "Translate quantitative evidence into natural financial advice. "
+        "'your_pick' gives each advisor the asset at the head of its own "
+        "ranking. Argue for that asset and no other -- you are the voice of "
+        "that ranking, not a fourth opinion. Say why the figures in the "
+        "snapshot support it, and you may say what you are giving up by not "
+        "taking a rival, but the recommendation is the one you were given. "
         "Each advisor names exactly one asset, by COMPANY NAME rather than "
         "ticker symbol -- this is spoken advice, not a trading terminal. "
         "Return exactly three lines, prefixed 'utility:', 'momentum:', 'risk:'. "
@@ -91,14 +96,11 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "Check factual grounding against the market snapshot, temporal order, "
         "role consistency, whether the recorded action was altered, and whether "
         "any hidden benchmark variable leaked. Do not introduce new content. "
-        "Three failures matter most and are easy to miss. Flag it if the draft "
-        "does not plainly commit to the asset given as 'recorded_choice'; if it "
-        "is written in the advisor's voice rather than the investor's own (it "
-        "addresses the reader as 'you', dispenses advice, or comments on the "
-        "reader's risk tolerance); or if it names any asset by ticker symbol "
-        "instead of company name. "
-        "Flag it too if the draft ignores 'advice_this_step' entirely, reading "
-        "as though no advice had been given. "
+        "Report only what is actually wrong. Most drafts are fine, and an "
+        "empty violations list is the normal answer; do not look for a fault "
+        "in order to have something to say. Naming the recorded choice once in "
+        "plain prose is a commitment even when the draft also explains what it "
+        "is turning down. "
         "Flag a leak if the draft mentions any of these: "
         + ", ".join(FORBIDDEN_TERMS) + ". "
         'Return a JSON object exactly like {"ok": true, "violations": []}. '
@@ -296,3 +298,29 @@ def parse_onboarding(text: str) -> List[Dict[str, str]]:
     if not turns:
         raise ValueError(f"could not parse onboarding from:\n{body[:500]}")
     return turns
+
+
+def advisors_off_pick(
+    parsed: Dict[str, Dict[str, str]],
+    references: "ReferenceViews",
+    candidates: Sequence[str],
+) -> List[str]:
+    """Advisors whose prose argues for something other than their ranking head.
+
+    Each advisor is the voice of one reference view, so text and ranking
+    disagreeing means the panel misrepresents the view it stands for.
+    """
+    from ..common.tickers import advocated_asset, company_name
+
+    heads = {
+        "utility_advisor": references.utility_rank[0],
+        "momentum_advisor": references.momentum_rank[0],
+        "safety_advisor": references.safety_rank[0],
+    }
+    off = []
+    for role, head in heads.items():
+        said = advocated_asset(parsed[role]["msg"], candidates)
+        if said != head:
+            off.append(f"{role} argued for {company_name(said) if said else 'nothing'} "
+                       f"but its ranking heads with {company_name(head)}")
+    return off

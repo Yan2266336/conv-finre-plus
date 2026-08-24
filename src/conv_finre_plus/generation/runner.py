@@ -14,6 +14,9 @@ from ..common.cache import ContentCache, content_hash
 from ..common.config import GenerationRunConfig
 from ..common.market import build_tape_from_raw_json
 from ..common.preference import build_trajectory, estimate_preference, fit_map
+from ..common.pseudonyms import (
+    contains_any_name, pseudonym_for, scrub_profile, write_map,
+)
 from ..common.questionnaire import load_questionnaire, normalize_name, profile_dict
 from ..common.trajectory_files import discover_trajectories
 from ..common.references import build_reference_views
@@ -173,6 +176,8 @@ class UserCase:
     name: str
     profile: Dict[str, Any]
     selections: List[Dict[str, Any]]
+    # Kept only to write the private mapping file; never handed to a model.
+    real_name: str = ""
 
 
 def _discover_trajectories(directory: str) -> Dict[str, str]:
@@ -197,10 +202,15 @@ def build_contexts(
             s for s in summary["selections"] if int(s["step"]) <= cfg.max_steps
         ]
 
+        # The real name is used to find this participant's trajectory and then
+        # dropped: what reaches the model, the transcript and the provider is
+        # a pseudonym. Substituting afterwards would be too late on both counts.
+        alias = pseudonym_for(int(idx))
         case = UserCase(
             user_id=f"User_{idx}",
-            name=name,
-            profile=profile_dict(row),
+            name=alias,
+            real_name=name,
+            profile=scrub_profile(profile_dict(row), alias),
             selections=selections,
         )
         traj = build_trajectory(tape, selections, tape.tickers, cfg.utility_model)
@@ -322,6 +332,23 @@ class GenerationRunner:
             conversations.append(conv)
             records.append({"user_id": case.user_id, "file": path.name})
             ctx.step_history.clear()
+
+        # A pseudonym that leaks the real name is worse than none, because the
+        # output looks anonymised. Check the artefact itself rather than trust
+        # that the substitution upstream was complete.
+        real_names = [c.real_name for c, _ in pairs if c.real_name]
+        for conv in conversations:
+            found = contains_any_name(conv.model_dump_json(), real_names)
+            if found is not None:
+                raise RuntimeError(
+                    f"{conv.user_id} names a real participant ({found!r}); "
+                    "refusing to finish a run whose output is not anonymous"
+                )
+        write_map(
+            {c.user_id: {"real": c.real_name, "pseudonym": c.name}
+             for c, _ in pairs},
+            str(Path(cfg.questionnaire_path).parent / "pseudonym_map.json"),
+        )
 
         (root / "run_manifest.json").write_text(
             json.dumps(

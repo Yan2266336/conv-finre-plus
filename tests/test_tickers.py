@@ -111,12 +111,21 @@ def test_when_every_mention_looks_backward_the_last_one_stands():
                          CANDS) in {"MRK", "TSLA"}
 
 
-def test_find_assets_positions_line_up_with_the_text():
-    text = "Amazon then Tesla"
-    pairs = find_assets_with_positions(text, CANDS)
-    assert [t for t, _ in pairs] == ["AMZN", "TSLA"]
-    assert text[pairs[0][1]:].startswith("Amazon")
-    assert text[pairs[1][1]:].startswith("Tesla")
+def test_find_assets_positions_span_the_surface_form():
+    # The span must cover the words actually written: "Verizon" is seven
+    # characters where VZ is two, and measuring by the ticker's length puts
+    # the following window inside the company's own name.
+    text = "Verizon then Simon Property Group"
+    spans = find_assets_with_positions(text, CANDS)
+    assert [t for t, _, _ in spans] == ["VZ", "SPG"]
+    for ticker, start, end in spans:
+        assert text[start:end] in ("Verizon", "Simon Property Group")
+
+
+def test_a_dismissal_belongs_to_the_asset_it_follows():
+    text = ("I'm going with Verizon — Simon Property Group's run is nice, "
+            "but I want something calmer.")
+    assert resolve_asset(text, CANDS) == "VZ"
 
 
 # Every row is a shape seen in the generated corpus. The choice is the asset

@@ -10,7 +10,10 @@ from typing import Dict, List, Optional
 
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
-from ..common.tickers import name_violation, speak_company_names, spoken_symbols
+from ..common.tickers import (
+    company_name, name_violation, resolve_asset, speak_company_names,
+    spoken_symbols,
+)
 from ..common.schemas import (
     AdvisorPanel,
     AdvisorTurn,
@@ -22,6 +25,15 @@ from ..common.schemas import (
 from . import evidence as ev
 from . import roles
 from .pipeline_multi import LLMBackend
+
+def _top_picks(references: ReferenceViews) -> Dict[str, str]:
+    """Each advisor's own ranking head, by company name."""
+    return {
+        "utility_advisor": company_name(references.utility_rank[0]),
+        "momentum_advisor": company_name(references.momentum_rank[0]),
+        "safety_advisor": company_name(references.safety_rank[0]),
+    }
+
 
 def _system_for(mode: str) -> str:
     """The decision instruction depends on the mode, so the prompt does too."""
@@ -106,7 +118,8 @@ class SingleAgentPipeline:
         bundle = ev.EvidenceBundle(
             role="single_agent",
             payload={
-                "advisor_view": ev.for_advisors(ctx, step).payload,
+                "advisor_view": ev.for_advisors(
+                    ctx, step, top_picks=_top_picks(references)).payload,
                 "user_view": ev.for_user_realizer(ctx, step, mode).payload,
             },
         )
@@ -136,10 +149,13 @@ class SingleAgentPipeline:
             leaked = spoken_symbols(
                 [user_msg] + [a["msg"] for a in panel_parsed.values()],
                 ctx.tape_tickers)
-            if not leaked or n_regen >= self.max_regenerations:
+            off_pick = roles.advisors_off_pick(
+                panel_parsed, references, ctx.tape_tickers)
+            if (not leaked and not off_pick) or n_regen >= self.max_regenerations:
                 break
             n_regen += 1
 
+        violations.extend(off_pick)
         if leaked:
             violations.append(name_violation(leaked))
             user_msg = speak_company_names(user_msg, ctx.tape_tickers)

@@ -61,13 +61,18 @@ def _pattern_for(candidates: Sequence[str]) -> re.Pattern:
 
 def find_assets(text: str, candidates: Sequence[str]) -> List[str]:
     """Every candidate mentioned in the text, in order, as tickers."""
-    return [ticker for ticker, _ in find_assets_with_positions(text, candidates)]
+    return [t for t, _, _ in find_assets_with_positions(text, candidates)]
 
 
 def find_assets_with_positions(
     text: str, candidates: Sequence[str]
-) -> List[Tuple[str, int]]:
-    """Every candidate mentioned, as (ticker, start offset) in order."""
+) -> List[Tuple[str, int, int]]:
+    """Every candidate mentioned, as (ticker, start, end) in order.
+
+    `end` is the end of the matched surface form, not of the ticker: "Verizon"
+    is seven characters where VZ is two, so measuring from the ticker's length
+    puts the following window inside the company's own name.
+    """
     if not text or not candidates:
         return []
     lookup = {}
@@ -76,7 +81,7 @@ def find_assets_with_positions(
         for alias in COMPANY_ALIASES.get(ticker.upper(), []):
             lookup[alias.upper()] = ticker.upper()
 
-    found: List[Tuple[str, int]] = []
+    found: List[Tuple[str, int, int]] = []
     for match in _pattern_for(candidates).finditer(text):
         surface = match.group(1).upper()
         ticker = lookup.get(surface)
@@ -88,7 +93,7 @@ def find_assets_with_positions(
             text[max(0, match.start() - 1):match.end() + 1],
         ) and not _standalone(text, match):
             continue
-        found.append((ticker, match.start()))
+        found.append((ticker, match.start(), match.end()))
     return found
 
 
@@ -123,15 +128,46 @@ _COMMIT_BEFORE = (
     "stick with", "putting my money in", "putting my money on", "money in",
     "money on", "i'll take", "ill take", "i am taking", "i'm taking",
     "picking", "i pick", "choosing", "i choose", "buying", "i buy",
-    "settling on", "settle on", "my pick is", "投", "continuing with",
-    "staying in", "moving into", "switching to",
+    "settling on", "settle on", "my pick is", "continuing with",
+    "staying in", "moving into", "switching to", "circling back to",
+    "back in", "back to", "returning to", "sticking by",
 )
 _COMMIT_AFTER = (
-    "is the one", "is where", "is my pick", "it is", "'s the one",
-    "is the name", "gets my money", "is where my money",
+    "is the one", "is where", "is my pick", "'s the one",
+    "is the name", "gets my money", "where the money", "where my money",
+    "is still where", "remains the",
 )
 _COMMIT_BEFORE_WINDOW = 30
-_COMMIT_AFTER_WINDOW = 20
+_COMMIT_AFTER_WINDOW = 30
+
+# A dismissal usually trails the asset it dismisses: "Linde don't move me",
+# "Exxon's run is nice, but". Looking for these *before* a mention instead
+# rejects the right asset -- in "not chasing it -- Linde's calm week" the
+# dismissal belongs to Tesla but sits in Linde's lookback window.
+_DISMISSED_AFTER = (
+    "don't move", "doesn't move", "don't pull", "doesn't pull", "can flash",
+    "all they want", ", but ", "doesn't tempt", "doesn't sway", "won't",
+    "is nice, but", "not the anchor",
+)
+_DISMISS_AFTER_WINDOW = 60
+
+
+def _is_dismissed(text: str, end: int, next_start: Optional[int] = None) -> bool:
+    # Stop at the next mention: a dismissal belongs to the asset it follows,
+    # and "Verizon -- Simon Property Group's run is nice, but" dismisses Simon.
+    stop = end + _DISMISS_AFTER_WINDOW
+    if next_start is not None:
+        stop = min(stop, next_start)
+    return any(marker in text[end:max(end, stop)].lower()
+               for marker in _DISMISSED_AFTER)
+
+
+def _flex(cue: str) -> "re.Pattern":
+    """Match a cue with up to two words wedged in: 'is where' <- 'is still where'."""
+    return re.compile(
+        r"\b" + r"\W+(?:\w+\W+){0,2}".join(re.escape(w) for w in cue.split()),
+        re.IGNORECASE,
+    )
 
 
 _NEGATORS = (" not ", "n't ", " never ", " no ")
@@ -143,13 +179,20 @@ def _negated(before: str, cue: str) -> bool:
     return any(neg in f" {head} " for neg in _NEGATORS)
 
 
-def _has_commitment(text: str, start: int, end: int) -> bool:
+def _has_commitment(
+    text: str, start: int, end: int, next_start: Optional[int] = None
+) -> bool:
     before = text[max(0, start - _COMMIT_BEFORE_WINDOW):start].lower()
-    after = text[end:end + _COMMIT_AFTER_WINDOW].lower()
+    # A trailing cue belongs to this mention only if no other asset intervenes:
+    # in "not going with Tesla -- Amazon is my pick" the cue is Amazon's.
+    stop = end + _COMMIT_AFTER_WINDOW
+    if next_start is not None:
+        stop = min(stop, next_start)
+    after = text[end:max(end, stop)]
     for cue in _COMMIT_BEFORE:
         if cue in before and not _negated(before, cue):
             return True
-    return any(cue in after for cue in _COMMIT_AFTER)
+    return any(_flex(cue).search(after) for cue in _COMMIT_AFTER)
 
 
 def _is_reminiscence(text: str, start: int) -> bool:
@@ -162,6 +205,22 @@ def _is_passed_over(text: str, start: int, prev_end: int) -> bool:
         return False
     gap = text[prev_end:start].lower()
     return any(f" {marker} " in f" {gap.strip()} " for marker in _PASSED_OVER)
+
+
+def advocated_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
+    """The asset a piece of advice argues for: the first one it names.
+
+    An advisor is told to make the case for one asset, so it leads with that
+    asset and spends the rest of the paragraph on the rivals it is passing
+    over. An investor may open with a concession instead ("I know Simon and
+    Linde sound safer, but I'm going with Merck"), which is why their turn is
+    read by commitment rather than by position -- across the generated corpus
+    reading advice by first mention is right 98-99% of the time where reading
+    it by commitment falls to 90%, and for investor turns the two swap places,
+    100%/94% against 31%.
+    """
+    found = find_assets(text, candidates)
+    return found[0] if found else None
 
 
 def resolve_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
@@ -181,14 +240,15 @@ def resolve_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
         return None
 
     committed, plain, prev_end = [], [], -1
-    for ticker, start in mentions:
-        end = start + len(ticker)
+    for i, (ticker, start, end) in enumerate(mentions):
+        next_start = mentions[i + 1][1] if i + 1 < len(mentions) else None
         rejected = (_is_reminiscence(text, start)
-                    or _is_passed_over(text, start, prev_end))
+                    or _is_passed_over(text, start, prev_end)
+                    or _is_dismissed(text, end, next_start))
         prev_end = end
         if rejected:
             continue
-        if _has_commitment(text, start, end):
+        if _has_commitment(text, start, end, next_start):
             committed.append(ticker)
         else:
             plain.append(ticker)

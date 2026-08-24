@@ -3,21 +3,21 @@ import pytest
 
 from conv_finre_plus.common.references import build_reference_views
 from conv_finre_plus.common.schemas import PreferenceEstimate, SnapshotEntry
-from conv_finre_plus.common.tickers import spoken_symbols
+from conv_finre_plus.common.tickers import company_name, spoken_symbols
 from conv_finre_plus.generation.evidence import GenerationContext
 from conv_finre_plus.generation.pipeline_multi import MultiAgentPipeline, ScriptedBackend
 
 CANDS = ["AMZN", "TSLA"]
 
 ADVISORS_OK = (
-    "utility: A steady pick for you (Amazon).\n"
+    "utility: A steady pick for you (Tesla).\n"
     "momentum: Strongest recent run (Tesla).\n"
     "risk: Calmest name here (Amazon).\n"
 )
 
 # The same panel spoken in ticker symbols, which the pipeline must not emit.
 ADVISORS_SYMBOLS = (
-    "utility: A steady pick for you (AMZN).\n"
+    "utility: A steady pick for you (TSLA).\n"
     "momentum: Strongest recent run (TSLA).\n"
     "risk: Calmest name here (AMZN).\n"
 )
@@ -177,7 +177,7 @@ def test_advisors_speaking_symbols_are_retried_then_rewritten():
         [rec.advisor_panel.utility_advisor.msg,
          rec.advisor_panel.momentum_advisor.msg,
          rec.advisor_panel.safety_advisor.msg], CANDS) == []
-    assert "Amazon" in rec.advisor_panel.utility_advisor.msg
+    assert "Tesla" in rec.advisor_panel.utility_advisor.msg
 
 
 def test_a_user_turn_in_symbols_is_regenerated_even_when_the_critic_accepts():
@@ -269,3 +269,42 @@ def test_the_user_role_is_given_the_panel_that_was_just_written():
     assert "steady" in advice["utility_advisor"]
     # Ranks are the labels the benchmark scores against and must not travel.
     assert "rank" not in json.dumps(seen["user_realizer"])
+
+
+def test_an_advisor_arguing_off_its_own_ranking_is_recorded():
+    """Each advisor is the voice of one reference view.
+
+    Prose that argues for one asset beside a ranking that heads with another
+    misrepresents the view the advisor stands for -- which is what happened
+    before the ranking head was supplied: the utility advisor named its own top
+    asset in under a quarter of steps.
+    """
+    off = ("utility: I like Amazon here.\n"      # ranking heads with Tesla
+           "momentum: Strongest run is Tesla.\n"
+           "risk: Calmest name here is Amazon.\n")
+    ctx = _ctx()
+    rec = _pipeline(["I'll take Amazon."], [OK_CRITIQUE],
+                    advisors=[off]).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+    assert any("utility_advisor argued for Amazon" in v
+               for v in rec.critic.violations)
+    assert not any("momentum_advisor" in v for v in rec.critic.violations)
+
+
+def test_advisors_are_told_which_asset_to_argue_for():
+    seen = {}
+    pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
+    original = pipe._call
+
+    def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+        seen.setdefault(role, bundle.payload)
+        return _o(role, bundle, provenance, salt=salt,
+                  system_override=system_override)
+
+    pipe._call = spy
+    ctx = _ctx()
+    views = _views(ctx)
+    pipe.run_step(ctx, step=1, mode="realization", references=views)
+    picks = seen["advisors"]["your_pick"]
+    assert picks["utility_advisor"] == company_name(views.utility_rank[0])
+    assert picks["safety_advisor"] == company_name(views.safety_rank[0])

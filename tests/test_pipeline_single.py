@@ -12,7 +12,7 @@ from conv_finre_plus.generation.pipeline_single import SingleAgentPipeline
 CANDS = ["AMZN", "TSLA"]
 
 COMBINED = (
-    "utility: A steady pick for you (Amazon).\n"
+    "utility: A steady pick for you (Tesla).\n"
     "momentum: Strongest recent run (Tesla).\n"
     "risk: Calmest name here (Amazon).\n"
     "user: I'll take Amazon, it feels safer.\n"
@@ -20,7 +20,7 @@ COMBINED = (
 
 # The same turn spoken in ticker symbols, which the pipeline must not emit.
 SYMBOLS = (
-    "utility: A steady pick for you (AMZN).\n"
+    "utility: A steady pick for you (TSLA).\n"
     "momentum: Strongest recent run (TSLA).\n"
     "risk: Calmest name here (AMZN).\n"
     "user: I'll take AMZN, it feels safer.\n"

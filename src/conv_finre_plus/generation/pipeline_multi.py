@@ -6,7 +6,8 @@ from typing import Dict, List, Optional, Protocol
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
 from ..common.tickers import (
-    name_violation, speak_company_names, spoken_symbols,
+    company_name, name_violation, resolve_asset, speak_company_names,
+    spoken_symbols,
 )
 from ..common.schemas import (
     AdvisorPanel,
@@ -119,7 +120,12 @@ class MultiAgentPipeline:
 
         self._call("market_narrator", ev.for_market_narrator(ctx, step), provenance)
 
-        advisor_bundle = ev.for_advisors(ctx, step)
+        top_picks = {
+            "utility_advisor": company_name(references.utility_rank[0]),
+            "momentum_advisor": company_name(references.momentum_rank[0]),
+            "safety_advisor": company_name(references.safety_rank[0]),
+        }
+        advisor_bundle = ev.for_advisors(ctx, step, top_picks=top_picks)
         violations: List[str] = []
 
         # Company names are enforced in code, not left to the prompt: the
@@ -134,13 +140,15 @@ class MultiAgentPipeline:
             )
             leaked = spoken_symbols(
                 [a["msg"] for a in parsed.values()], ctx.tape_tickers)
-            if not leaked:
+            off_pick = roles.advisors_off_pick(parsed, references, ctx.tape_tickers)
+            if not leaked and not off_pick:
                 break
         if leaked:
             violations.append("advisors " + name_violation(leaked))
             for advisor in parsed.values():
                 advisor["msg"] = speak_company_names(
                     advisor["msg"], ctx.tape_tickers)
+        violations.extend(off_pick)
 
         panel = AdvisorPanel(
             utility_advisor=AdvisorTurn(

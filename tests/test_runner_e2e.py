@@ -80,11 +80,21 @@ def test_cache_makes_a_second_run_cheaper(tmp_path):
 
 
 def test_single_agent_config_runs_and_skips_the_critic_loop(tmp_path):
+    """No critic and no coordinator -- but the code guards still apply.
+
+    Regenerations are not evidence of a critic here: both arms enforce company
+    names and each advisor's own ranking head in code, and a guard that ran in
+    only one arm would show up in the paired comparison as an effect of the
+    architecture.
+    """
     cfg = _cfg(tmp_path, "mock_single_agent")
     conv = GenerationRunner(cfg).run(limit=1)[0]
     assert conv.generation.arch == "single_agent"
     assert len(conv.steps) == cfg.max_steps
-    assert all(s.critic.n_regenerations == 0 for s in conv.steps)
+    roles_called = {call.role for step in conv.steps for call in step.provenance}
+    assert roles_called == {"single_agent"}
+    assert not any("consistency_critic" in r or "coordinator" in r
+                   for r in roles_called)
 
 
 def test_unknown_arch_raises(tmp_path):
