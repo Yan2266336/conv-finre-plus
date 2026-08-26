@@ -207,6 +207,40 @@ def _is_passed_over(text: str, start: int, prev_end: int) -> bool:
     return any(f" {marker} " in f" {gap.strip()} " for marker in _PASSED_OVER)
 
 
+# A concession names the asset being set aside, not the one being urged:
+# "While Amazon presents a lower risk profile, Merck's consistent returns make
+# it a solid choice." Reading such a line by first mention credits it to
+# Amazon, which is the opposite of what it recommends.
+_CONCESSIVE = (
+    r"\bwhile\b", r"\balthough\b", r"\bthough\b", r"\beven with\b",
+    r"\bdespite\b", r"\bgranted\b", r"\badmittedly\b", r"\btrue,",
+    r"\byes,", r"\bi understand\b", r"\bi know\b", r"\bi get\b",
+    r"\bsure,", r"\bit's tempting\b", r"\bthe pull toward\b",
+)
+# The clause runs until the contrast that ends it.
+_CONCESSION_END = re.compile(r",|\bbut\b|\byet\b|\bhowever\b|;|—|--", re.IGNORECASE)
+
+# A one-sentence recommendation can concede without a marker in front, leaning
+# on the contrast that follows instead: "Amazon provides a safer option, but
+# Exxon Mobil's low volatility is reassuring." That reading only holds while
+# the contrast separates the two mentions and nothing else; in a paragraph
+# "but" turns up for its own reasons, and applying the rule there costs more
+# than it gains (99.0% to 87.7% on the judged sample). The two kinds of line
+# are far apart in length -- around twenty words against a hundred -- so any
+# threshold from 30 to 60 gives the same answer.
+_CONTRAST = re.compile(r"\bbut\b|\byet\b|\bhowever\b", re.IGNORECASE)
+_ONE_SENTENCE_WORDS = 40
+
+
+def _concessive_spans(text: str) -> List[Tuple[int, int]]:
+    spans: List[Tuple[int, int]] = []
+    for pattern in _CONCESSIVE:
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            end = _CONCESSION_END.search(text, match.end())
+            spans.append((match.start(), end.end() if end else len(text)))
+    return spans
+
+
 def advocated_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
     """The asset a piece of advice argues for: the first one it names.
 
@@ -219,8 +253,19 @@ def advocated_asset(text: str, candidates: Sequence[str]) -> Optional[str]:
     it by commitment falls to 90%, and for investor turns the two swap places,
     100%/94% against 31%.
     """
-    found = find_assets(text, candidates)
-    return found[0] if found else None
+    mentions = find_assets_with_positions(text, candidates)
+    if not mentions:
+        return None
+    spans = _concessive_spans(text)
+    brief = len(text.split()) <= _ONE_SENTENCE_WORDS
+    for i, (ticker, start, end) in enumerate(mentions):
+        if any(lo <= start < hi for lo, hi in spans):
+            continue
+        following = mentions[i + 1][1] if i + 1 < len(mentions) else None
+        if brief and following is not None and _CONTRAST.search(text, end, following):
+            continue
+        return ticker
+    return mentions[0][0]
 
 
 def resolve_asset(text: str, candidates: Sequence[str]) -> Optional[str]:

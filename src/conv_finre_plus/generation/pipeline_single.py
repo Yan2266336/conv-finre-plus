@@ -65,14 +65,18 @@ class SingleAgentPipeline:
 
     def _call(
         self, system: str, bundle: ev.EvidenceBundle,
-        provenance: List[RoleCall], salt: str = "",
+        provenance: List[RoleCall], salt: str = "", use_cache: bool = True,
     ) -> str:
         user = roles.render_user_prompt(bundle)
 
         def compute() -> str:
             return self.backend.generate(system_prompt=system, user_prompt=user)
 
-        if self.cache is None:
+        # A retry exists because the previous answer was rejected. Replaying
+        # it from cache is not a retry: an earlier run already stored the
+        # salted key, so the guard gets the same rejected text back every time
+        # and can never escape it. Only first attempts are cached.
+        if self.cache is None or not use_cache:
             text = compute()
         else:
             text = self.cache.get_or_compute(
@@ -135,6 +139,7 @@ class SingleAgentPipeline:
             text = roles.strip_fences(self._call(
                 _system_for(mode), bundle, provenance,
                 salt=f"step{step}" if n_regen == 0 else f"step{step}#regen{n_regen}",
+                use_cache=n_regen == 0,
             ))
             panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
 

@@ -63,6 +63,7 @@ class MultiAgentPipeline:
         bundle: ev.EvidenceBundle,
         provenance: List[RoleCall],
         salt: str = "",
+        use_cache: bool = True,
         system_override: Optional[str] = None,
     ) -> str:
         backend = self.backends[role]
@@ -72,7 +73,11 @@ class MultiAgentPipeline:
         def compute() -> str:
             return backend.generate(system_prompt=system, user_prompt=user)
 
-        if self.cache is None:
+        # A retry exists because the previous answer was rejected. Replaying
+        # it from cache is not a retry: an earlier run already stored the
+        # salted key, so the guard gets the same rejected text back every time
+        # and can never escape it. Only first attempts are cached.
+        if self.cache is None or not use_cache:
             text = compute()
         else:
             text = self.cache.get_or_compute(
@@ -135,7 +140,8 @@ class MultiAgentPipeline:
         for attempt in range(self.max_regenerations + 1):
             parsed = roles.parse_advisor_panel(
                 self._call("advisors", advisor_bundle, provenance,
-                           salt="" if attempt == 0 else f"step{step}#names{attempt}"),
+                           salt="" if attempt == 0 else f"step{step}#names{attempt}",
+                           use_cache=attempt == 0),
                 ctx.tape_tickers,
             )
             leaked = spoken_symbols(
@@ -171,7 +177,7 @@ class MultiAgentPipeline:
         while True:
             user_parsed = roles.parse_user_turn(
                 self._call("user_realizer", user_bundle, provenance,
-                           salt=f"step{step}#{n_regen}",
+                           salt=f"step{step}#{n_regen}", use_cache=n_regen == 0,
                            system_override=roles.system_prompt("user_realizer")
                            + roles.decision_instruction(mode)),
                 ctx.tape_tickers,

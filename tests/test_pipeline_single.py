@@ -1,3 +1,4 @@
+import tempfile
 import inspect
 
 import pytest
@@ -156,3 +157,28 @@ def test_rewriting_does_not_change_the_simulated_choice():
     rec = SingleAgentPipeline(OneShotBackend([SYMBOLS]), max_regenerations=0).run_step(
         ctx, step=1, mode="simulation", references=_views(ctx))
     assert rec.user_turn.choice == "AMZN"
+
+
+def test_a_retry_does_not_replay_the_rejected_answer_from_cache():
+    """Retries must reach the model, not the cache.
+
+    The salted key is stored by whichever run first used it, so a cached retry
+    hands the guard back the very text it rejected -- and it never escapes. A
+    re-run of an existing batch then changes nothing at all.
+    """
+    from conv_finre_plus.common.cache import ContentCache
+
+    cache = ContentCache(str(tempfile.mkdtemp()))
+    backend = OneShotBackend([SYMBOLS, COMBINED])
+    ctx = _ctx()
+    rec = SingleAgentPipeline(backend, cache=cache, max_regenerations=2).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+    assert backend.calls == 2
+    assert bare_symbols(rec.user_turn.msg, CANDS) == []
+
+    # Same cache, fresh backend that only ever returns the bad answer: the
+    # first attempt is served from cache, the retries must still call out.
+    again = OneShotBackend([SYMBOLS])
+    SingleAgentPipeline(again, cache=cache, max_regenerations=2).run_step(
+        _ctx(), step=1, mode="realization", references=_views(ctx))
+    assert again.calls == 2, "first attempt cached, both retries live"

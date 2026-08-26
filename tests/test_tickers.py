@@ -1,7 +1,7 @@
 import pytest
 
 from conv_finre_plus.common.tickers import (
-    COMPANY_ALIASES, bare_symbols, company_name, find_assets,
+    COMPANY_ALIASES, advocated_asset, bare_symbols, company_name, find_assets,
     find_assets_with_positions, name_map, resolve_asset, speak_company_names,
     unknown_tickers,
 )
@@ -159,3 +159,46 @@ def test_when_every_mention_is_set_aside_the_last_one_stands():
     # Better a guess than nothing: the turn still has to resolve to something.
     assert resolve_asset("After all that time with Merck, unlike Tesla.",
                          CANDS) in {"MRK", "TSLA"}
+
+
+# Advice concedes a rival before urging its own pick. Reading these by first
+# mention credits them to the asset being set aside -- 28 single-agent turns
+# were mis-scored that way, all of them from the safety advisor.
+CONCESSION_CASES = [
+    ("While Amazon presents a lower risk profile, Merck's consistent returns "
+     "and low volatility make it solid for preserving capital.", "MRK"),
+    ("Although Tesla is the flashy name, Linde is the steadier hold.", "LIN"),
+    ("I understand the pull toward Tesla's numbers, but Merck is where I'd "
+     "put it.", "MRK"),
+    # No marker in front: the contrast that follows does the conceding.
+    ("Amazon provides a safer option, but Exxon Mobil's low volatility is "
+     "more reassuring here.", "XOM"),
+    # No concession at all -- the first mention is the recommendation.
+    ("The trend evidence points squarely at Merck, up nearly 5% on the week.",
+     "MRK"),
+    ("I'm steering you toward Simon Property Group here.", "SPG"),
+]
+
+
+@pytest.mark.parametrize("text,expected", CONCESSION_CASES)
+def test_advice_is_credited_past_its_concession(text, expected):
+    assert advocated_asset(text, CANDS) == expected
+
+
+def test_a_trailing_contrast_only_concedes_in_a_short_line():
+    """In a paragraph "but" arrives for its own reasons.
+
+    Applying the short-line rule to long advice cost 99.0% -> 87.7% against
+    judged labels, so it is held to one-sentence recommendations.
+    """
+    long_form = (
+        "The balanced case here is Merck, and I want to walk through why. "
+        "Its expected return sits comfortably above the group while its "
+        "drawdown stays shallow, which is the combination that matters when "
+        "you are trying to compound steadily rather than chase a single move. "
+        "That is a genuine edge, but it is not without risk, and I would be "
+        "doing you a disservice if I did not mention that Tesla has run "
+        "harder over the same window and will keep tempting you."
+    )
+    assert len(long_form.split()) > 40
+    assert advocated_asset(long_form, CANDS) == "MRK"

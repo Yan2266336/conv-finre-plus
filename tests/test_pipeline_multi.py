@@ -224,9 +224,10 @@ def test_both_arms_give_the_user_realizer_the_same_decision_instruction():
         pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
         original = pipe._call
 
-        def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+        def spy(role, bundle, provenance, salt="", use_cache=True,
+            system_override=None, _o=original):
             seen[role] = system_override or roles.system_prompt(role)
-            return _o(role, bundle, provenance, salt=salt,
+            return _o(role, bundle, provenance, salt=salt, use_cache=use_cache,
                       system_override=system_override)
 
         pipe._call = spy
@@ -255,9 +256,10 @@ def test_the_user_role_is_given_the_panel_that_was_just_written():
     pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
     original = pipe._call
 
-    def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+    def spy(role, bundle, provenance, salt="", use_cache=True,
+            system_override=None, _o=original):
         seen[role] = bundle.payload
-        return _o(role, bundle, provenance, salt=salt,
+        return _o(role, bundle, provenance, salt=salt, use_cache=use_cache,
                   system_override=system_override)
 
     pipe._call = spy
@@ -296,9 +298,10 @@ def test_advisors_are_told_which_asset_to_argue_for():
     pipe = _pipeline(["I'll take Amazon."], [OK_CRITIQUE])
     original = pipe._call
 
-    def spy(role, bundle, provenance, salt="", system_override=None, _o=original):
+    def spy(role, bundle, provenance, salt="", use_cache=True,
+            system_override=None, _o=original):
         seen.setdefault(role, bundle.payload)
-        return _o(role, bundle, provenance, salt=salt,
+        return _o(role, bundle, provenance, salt=salt, use_cache=use_cache,
                   system_override=system_override)
 
     pipe._call = spy
