@@ -1,3 +1,5 @@
+import os
+import json
 import json
 from pathlib import Path
 
@@ -205,3 +207,73 @@ def test_an_ordinary_rate_limit_is_still_retried():
     backend = ProviderBackend(flaky, name="openai", model="gpt-4o", base_delay=0.0)
     assert backend.generate("s", "u") == "ok"
     assert flaky.calls == 2
+
+
+def test_verification_does_not_follow_generation_to_a_cheaper_model():
+    """The arms differ in model, so the check must not.
+
+    Reading past a concession -- "Amazon is the safest option. However, Merck
+    ... is the fitting choice" -- is exactly what a weaker reader misses, and
+    it is the failure the guard exists to catch.
+    """
+    single = load_generation_config("configs/generation/real_single_agent.yaml")
+    multi = load_generation_config("configs/generation/real_multi_agent.yaml")
+
+    # Whichever model each arm generates with, both read advice with the same
+    # one: a check that varies between the arms becomes a difference the
+    # paired comparison cannot separate from the architecture.
+    assert (single.backends["advice_verifier"]["model"]
+            == multi.backends["advice_verifier"]["model"])
+    assert (single.backends["advice_verifier"]["model"]
+            != single.backends["single_agent"]["model"]), \
+        "reading past a concession is what a weaker reader misses"
+
+
+def test_every_conversation_names_the_run_that_made_it(tmp_path):
+    from conv_finre_plus.common.provenance import conversations_share_one_run, run_ids
+
+    cfg = _cfg(tmp_path)
+    runner = GenerationRunner(cfg)
+    runner.run(limit=2)
+    root = os.path.join(cfg.output_dir, cfg.arch, cfg.run_name)
+
+    assert len(run_ids(root)) == 1
+    assert conversations_share_one_run(root) == []
+
+
+def test_a_directory_holding_two_runs_is_reported(tmp_path):
+    """A stopped re-run overwrites part of what was there and says nothing.
+
+    Every quality check passed on a directory where seven participants came
+    from a different version of the guards than the other thirty-five.
+    """
+    from conv_finre_plus.common.provenance import conversations_share_one_run
+
+    cfg = _cfg(tmp_path)
+    GenerationRunner(cfg).run(limit=2)
+    root = os.path.join(cfg.output_dir, cfg.arch, cfg.run_name)
+
+    stale = json.loads(open(os.path.join(root, "User_0.json")).read())
+    stale["generation"]["run_id"] = "an-earlier-run"
+    with open(os.path.join(root, "User_0.json"), "w") as handle:
+        json.dump(stale, handle)
+
+    problems = conversations_share_one_run(root)
+    assert problems and "mixes 2 runs" in problems[0]
+
+
+def test_unstamped_conversations_are_not_treated_as_one_run():
+    """An empty run id is the absence of an answer, not a shared answer.
+
+    Counting it as an id passes a directory on exactly the property that
+    cannot be checked there.
+    """
+    from conv_finre_plus.common.provenance import conversations_share_one_run
+    import tempfile
+
+    root = tempfile.mkdtemp()
+    for i in range(2):
+        with open(os.path.join(root, f"User_{i}.json"), "w") as handle:
+            json.dump({"generation": {"run_id": ""}}, handle)
+    problems = conversations_share_one_run(root)
+    assert problems and "no run id" in problems[0]

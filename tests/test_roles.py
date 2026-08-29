@@ -172,3 +172,15 @@ def test_critic_violations_are_normalised_across_vendor_formats():
     assert viol([{"code": "x", "why": "y"}]) == ["code=x why=y"]
     assert viol(None) == []
     assert all(isinstance(v, str) for v in viol([["a", "b"], "c", {"d": 1}]))
+
+
+def test_both_arms_share_one_advisor_pick_rule():
+    """An instruction present in one arm and missing from the other is not an
+    architectural difference, but the paired comparison reads it as one. The
+    single-agent prompt carried its own copy until the two drifted apart."""
+    from conv_finre_plus.generation.pipeline_single import _system_for
+    from conv_finre_plus.generation.roles import ADVISOR_PICK_RULE, system_prompt
+
+    assert ADVISOR_PICK_RULE in system_prompt("advisors")
+    for mode in ("realization", "simulation"):
+        assert ADVISOR_PICK_RULE in _system_for(mode)

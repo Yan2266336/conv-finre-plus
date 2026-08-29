@@ -110,6 +110,13 @@ class GenerationInfo(BaseModel):
     arch: GenerationArch
     mode: GenerationMode
     config_fingerprint: str
+    # Identifies the run that produced this conversation. The fingerprint
+    # covers the config, not the code, so two runs of the same YAML under
+    # different code share it -- which is how a stopped re-run left seven
+    # participants generated under one version of the guards sitting beside
+    # thirty-five generated under another, with a RUN_CONFIG describing only
+    # the second. `conversations_share_one_run` is the check for that.
+    run_id: str = ""
     harness: Optional[HarnessInfo] = None
 
 

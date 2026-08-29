@@ -197,3 +197,30 @@ def for_coordinator(
         role="coordinator",
         payload={"step": step, "draft": draft, "critique": critique},
     )
+
+
+def for_single_agent(
+    ctx: GenerationContext,
+    step: int,
+    mode: str,
+    top_picks: Dict[str, str],
+    rankings: Dict[str, List[str]],
+) -> EvidenceBundle:
+    """One bundle for the arm that writes the whole turn in a single call.
+
+    The panel and the investor are kept in separate sections rather than
+    merged. Sharing one payload put `recorded_choice` in front of the
+    advisors, who then wrote around it -- "given your choice, Tesla's higher
+    volatility..." -- so the panel was reacting to a decision it is supposed to
+    precede. That could not happen in the multi-agent arm, where each role gets
+    its own whitelist, which made it an asymmetry between the arms rather than
+    an effect of the architecture.
+    """
+    _require_step(ctx, step)
+    panel = for_advisors(ctx, step, top_picks=top_picks).payload
+    panel["rankings"] = {k: [company_name(t) for t in v] for k, v in rankings.items()}
+    investor = for_user_realizer(ctx, step, mode).payload
+    return EvidenceBundle(
+        role="single_agent",
+        payload={"panel_sees": panel, "investor_sees": investor},
+    )

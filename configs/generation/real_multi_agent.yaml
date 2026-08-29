@@ -63,6 +63,14 @@ backends:
     api_key: ${OPENAI_API_KEY}
     generation: {temperature: 0.0, max_output_tokens: 500}
 
+  # Reads which asset a line argues for. Kept identical to the single-agent
+  # arm's verifier so the check does not differ between the two.
+  advice_verifier:
+    provider: openai
+    model: gpt-4o
+    api_key: ${OPENAI_API_KEY}
+    generation: {temperature: 0.0, max_output_tokens: 30}
+
   # Accept or regenerate. Decision only, no content.
   coordinator:
     provider: openai

@@ -51,8 +51,10 @@ class MockBackend:
             payload = json.loads(user_prompt)
         except json.JSONDecodeError:
             payload = {}
-        advisor_view = payload.get("advisor_view", payload)
-        user_view = payload.get("user_view", payload)
+        # The single-agent arm sends its two sections under these keys; every
+        # other role sends its own payload at the top level.
+        advisor_view = payload.get("panel_sees", payload)
+        user_view = payload.get("investor_sees", payload)
         candidates = (
             advisor_view.get("candidates")
             or user_view.get("candidates")
@@ -69,11 +71,21 @@ class MockBackend:
         if "panel of three financial advisors" in system_prompt:
             return _MOCK_ADVISORS.format(
                 u=candidates[0], m=candidates[-1], s=candidates[0])
-        if "in a single answer" in system_prompt:
+        if "a three-advisor panel, then the investor" in system_prompt:
+            picks = advisor_view.get("your_pick") or {}
             choice = user_view.get("recorded_choice") or candidates[0]
-            return _MOCK_ADVISORS.format(
-                u=candidates[0], m=candidates[-1], s=candidates[0]
-            ) + f"user: I will go with {choice} this week.\n"
+            return json.dumps({
+                "utility_advisor":
+                    f"{picks.get('utility_advisor', candidates[0])} is the "
+                    "balanced call this week.",
+                "momentum_advisor":
+                    f"{picks.get('momentum_advisor', candidates[-1])} has the "
+                    "strongest recent run.",
+                "safety_advisor":
+                    f"{picks.get('safety_advisor', candidates[0])} is the "
+                    "calmest name on the list.",
+                "user": f"I will go with {choice} this week.",
+            })
         if "bounded persona cues" in system_prompt:
             return "A cautious investor with steady income and limited experience."
         if "faithful natural language" in system_prompt:
@@ -257,9 +269,11 @@ class GenerationRunner:
             )
         elif cfg.arch == "single_agent":
             backend = factory(cfg.backends.get("single_agent", {"provider": "mock"}))
+            verifier_spec = cfg.backends.get("advice_verifier")
             self.pipeline = SingleAgentPipeline(
                 backend, cache=self.cache,
                 max_regenerations=cfg.max_regenerations,
+                verifier_backend=factory(verifier_spec) if verifier_spec else None,
             )
         else:
             raise ValueError(f"unknown arch {cfg.arch!r}")
@@ -282,6 +296,7 @@ class GenerationRunner:
         root.mkdir(parents=True, exist_ok=True)
         fingerprint = content_hash(cfg.model_dump())
         started_at = datetime.now().astimezone()
+        run_id = f"{started_at:%Y%m%dT%H%M%S}-{fingerprint[7:15]}"
 
         conversations: List[Conversation] = []
         records: List[Dict[str, str]] = []
@@ -319,7 +334,8 @@ class GenerationRunner:
                 user_name=case.name,
                 source=SourceInfo(kind="human", run_idx=0),
                 generation=GenerationInfo(
-                    arch=cfg.arch, mode=cfg.mode, config_fingerprint=fingerprint
+                    arch=cfg.arch, mode=cfg.mode,
+                    config_fingerprint=fingerprint, run_id=run_id,
                 ),
                 market=MarketInfo(
                     tape_id=tape.tape_id, regime="base", candidates=tape.tickers
@@ -354,6 +370,7 @@ class GenerationRunner:
             json.dumps(
                 {
                     "run_name": cfg.run_name,
+                    "run_id": run_id,
                     "config_fingerprint": fingerprint,
                     "tape_id": tape.tape_id,
                     "arch": cfg.arch,

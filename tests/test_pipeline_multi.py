@@ -6,6 +6,7 @@ from conv_finre_plus.common.schemas import PreferenceEstimate, SnapshotEntry
 from conv_finre_plus.common.tickers import company_name, spoken_symbols
 from conv_finre_plus.generation.evidence import GenerationContext
 from conv_finre_plus.generation.pipeline_multi import MultiAgentPipeline, ScriptedBackend
+from conv_finre_plus.generation.verify import AdviceVerifier
 
 CANDS = ["AMZN", "TSLA"]
 
@@ -113,7 +114,9 @@ def test_critic_rejection_triggers_regeneration():
     rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
     assert rec.critic.n_regenerations == 1
     assert rec.user_turn.msg == "I'll take Amazon."
-    assert "hidden parameter leaked" in rec.critic.violations
+    # The fault was fixed on retry, so it is not a fault of the turn that was
+    # kept. Carrying it forward left good turns looking flagged.
+    assert rec.critic.violations == []
 
 
 def test_coordinator_rejection_alone_also_triggers_regeneration():
@@ -311,3 +314,66 @@ def test_advisors_are_told_which_asset_to_argue_for():
     picks = seen["advisors"]["your_pick"]
     assert picks["utility_advisor"] == company_name(views.utility_rank[0])
     assert picks["safety_advisor"] == company_name(views.safety_rank[0])
+
+
+def test_a_fault_that_survives_every_retry_is_recorded():
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["My lambda is 0.2 so Amazon."] * 4,
+        critiques=['{"ok": false, "violations": ["hidden parameter leaked"]}'] * 4,
+        max_regenerations=2,
+    )
+    rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.critic.n_regenerations == 2
+    assert "hidden parameter leaked" in rec.critic.violations
+
+
+def test_a_turn_that_never_names_its_choice_is_regenerated():
+    """"I've seen this bank hold steady" settles on JPMorgan and reads well,
+    but the dataset is scored by which asset the turn names."""
+    ctx = _ctx()
+    pipe = _pipeline(
+        user_msgs=["That bank has held steady all week, so I'm staying put.",
+                   "I'll take Amazon."],
+        critiques=[OK_CRITIQUE, OK_CRITIQUE],
+    )
+    rec = pipe.run_step(ctx, step=1, mode="realization", references=_views(ctx))
+    assert rec.critic.n_regenerations == 1
+    assert rec.user_turn.msg == "I'll take Amazon."
+    assert rec.critic.violations == []
+
+
+def test_the_verifier_is_cached_and_uses_the_cheap_backend():
+    """Reading a line is a classification, and it fires on nearly every line.
+
+    Sending 2,862 of 2,898 advisor lines to the panel's own model, uncached,
+    made a re-run of an already-cached batch slower than generating it.
+    """
+    from conv_finre_plus.common.cache import ContentCache
+    import tempfile
+
+    class Counting:
+        name = "counting"
+        model = "counting"
+
+        def __init__(self, reply):
+            self.reply = reply
+            self.calls = 0
+
+        def generate(self, system_prompt, user_prompt):
+            self.calls += 1
+            return self.reply
+
+    cache = ContentCache(tempfile.mkdtemp())
+    cheap = Counting('{"pick": "Amazon"}')
+    verifier = AdviceVerifier(cheap, CANDS, cache=cache)
+
+    line = "Tesla looks strong but Amazon is the balanced call."
+    assert verifier.recommended(line) == "AMZN"
+    assert cheap.calls == 1
+    assert verifier.recommended(line) == "AMZN"
+    assert cheap.calls == 1, "a second read of the same line must come from cache"
+
+    # A line naming one asset never reaches the model at all.
+    assert verifier.recommended("Amazon is the call.") == "AMZN"
+    assert cheap.calls == 1

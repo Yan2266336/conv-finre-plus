@@ -44,6 +44,26 @@ GENERATIVE_ROLES = (
     "user_realizer",
 )
 
+# Shared by both arms. The single-agent prompt used to carry its own copy of
+# this, which is how the two briefs drifted apart: an instruction added to one
+# arm and missing from the other is not an architectural difference, but the
+# paired comparison cannot tell the two apart.
+ADVISOR_PICK_RULE = (
+    "'your_pick' gives each advisor the asset at the head of its own ranking. "
+    "Argue for that asset and no other -- you are the voice of that ranking, "
+    "not a fourth opinion. Name it in the opening clause and recommend it "
+    "there; never open by granting the case for a rival ('While X is safer, "
+    "Y...'), because a line that leads with a concession reads as a vote for "
+    "whatever follows it. Say why the figures in the snapshot support your "
+    "pick, and you may add what you are giving up by passing over a rival, but "
+    "the recommendation stays the one you were given even when another name "
+    "looks better to you. Each advisor names exactly one asset, by COMPANY "
+    "NAME rather than ticker symbol -- this is spoken advice, not a trading "
+    "terminal. Three people talking to a client do not open the same way: no "
+    "two advisors may begin with the same construction, and none may use a "
+    "stock formula such as 'X is my recommendation'. "
+)
+
 _SYSTEM_PROMPTS: Dict[str, str] = {
     "profile_interpreter": (
         "You convert structured questionnaire fields into bounded persona cues "
@@ -64,15 +84,13 @@ _SYSTEM_PROMPTS: Dict[str, str] = {
         "Advisor 1 (Rational Utility) argues for the most balanced risk-adjusted "
         "choice for this investor. Advisor 2 (Market Momentum) argues for the "
         "strongest recent trend. Advisor 3 (Risk Sensitivity) argues for capital "
-        "preservation. " + _NO_LEAK +
+        "preservation and for that alone: it weighs volatility and drawdown, "
+        "never expected return and never how well an asset suits the "
+        "investor's goals. Trading its own pick away for a higher return is "
+        "Advisor 1's job, not its own. " + _NO_LEAK +
         "Translate quantitative evidence into natural financial advice. "
-        "'your_pick' gives each advisor the asset at the head of its own "
-        "ranking. Argue for that asset and no other -- you are the voice of "
-        "that ranking, not a fourth opinion. Say why the figures in the "
-        "snapshot support it, and you may say what you are giving up by not "
-        "taking a rival, but the recommendation is the one you were given. "
-        "Each advisor names exactly one asset, by COMPANY NAME rather than "
-        "ticker symbol -- this is spoken advice, not a trading terminal. "
+        + ADVISOR_PICK_RULE +
+
         "Return exactly three lines, prefixed 'utility:', 'momentum:', 'risk:'. "
         "Plain text only, no JSON, no markdown fences."
     ),
@@ -129,6 +147,11 @@ REALIZATION_DECISION = (
     "belongs to the advisors, not to the investor. If the choice differs from "
     "what the advisors recommended, give a short human reason for overriding "
     "them. "
+    "This is a reply in a conversation, not a statement of your reasons. Name "
+    "at least one asset an advisor just argued for and say what you are doing "
+    "with that advice -- taking it, turning it down, or holding it against the "
+    "one you are keeping. A turn that only explains your own choice, as though "
+    "no one had spoken, does not answer anybody. "
     "Write the way this particular person would in the moment -- their history "
     "is in the evidence, so react to what just happened rather than restating a "
     "standing rationale. Never open with the same words as your previous turns; "
@@ -298,6 +321,23 @@ def parse_onboarding(text: str) -> List[Dict[str, str]]:
     if not turns:
         raise ValueError(f"could not parse onboarding from:\n{body[:500]}")
     return turns
+
+
+def retry_note(reasons: Sequence[str]) -> str:
+    """What to add to a prompt when its previous answer was rejected.
+
+    Resampling blind leaves the model no reason to answer differently, and it
+    mostly does not: the same phrasing comes back attempt after attempt. The
+    rejection is information the model never sees unless it is handed back.
+    """
+    if not reasons:
+        return ""
+    return (
+        "\n\nYour previous attempt was rejected: "
+        + "; ".join(reasons)
+        + ". Write it again, naming and recommending the asset you were given "
+        "in the opening clause of that line. Do not begin with a rival."
+    )
 
 
 def advisors_off_pick(

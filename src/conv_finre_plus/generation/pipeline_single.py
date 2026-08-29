@@ -5,14 +5,15 @@ whole turn in one call, with no critic or coordinator stage.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Dict, List, Optional
 
 from ..common.cache import ContentCache, content_hash
 from ..common.references import ReferenceViews
 from ..common.tickers import (
-    company_name, name_violation, resolve_asset, speak_company_names,
-    spoken_symbols,
+    advocated_asset, company_name, name_violation, resolve_asset,
+    speak_company_names, spoken_symbols,
 )
 from ..common.schemas import (
     AdvisorPanel,
@@ -24,7 +25,11 @@ from ..common.schemas import (
 )
 from . import evidence as ev
 from . import roles
-from .pipeline_multi import LLMBackend
+from .verify import AdviceVerifier, advisors_off_pick
+from .pipeline_multi import (
+    LLMBackend, _ignores_the_panel, _panel_foreknows_choice,
+    _repeats_an_earlier_turn, _unnamed_choice, openings_used,
+)
 
 def _top_picks(references: ReferenceViews) -> Dict[str, str]:
     """Each advisor's own ranking head, by company name."""
@@ -36,19 +41,40 @@ def _top_picks(references: ReferenceViews) -> Dict[str, str]:
 
 
 def _system_for(mode: str) -> str:
-    """The decision instruction depends on the mode, so the prompt does too."""
+    """The brief for the arm that writes the whole turn in one call.
+
+    Modelled on the author's original notebook prompt, which this arm is the
+    controlled counterpart of: the three rankings are handed over rather than
+    left to be derived, each advisor is told by name which asset to argue for,
+    and the answer comes back as JSON so that no line can be mistaken for
+    another. Deriving a ten-asset utility ranking by eye is not something to
+    ask of a model when the answer is already computed -- doing so left the
+    utility advisor arguing for its own top pick in 22% of steps.
+    """
     return (
-        "You simulate one step of a longitudinal financial advisory conversation. "
-        "Produce a three-advisor panel and the investor's reply in a single answer. "
-        "Advisor 1 (Rational Utility) argues for the most balanced risk-adjusted "
-        "choice, Advisor 2 (Market Momentum) for the strongest recent trend, "
-        "Advisor 3 (Risk Sensitivity) for capital preservation. "
-        + roles._NO_LEAK
-        + "Each of the three advisor lines names its one asset by COMPANY NAME "
-        "rather than ticker symbol -- this is spoken advice, not a terminal. "
-        + roles.decision_instruction(mode)
-        + "Return exactly four lines prefixed 'utility:', 'momentum:', 'risk:', "
-        "'user:'. Plain text only, no JSON, no markdown fences."
+        "You simulate one step of a longitudinal financial advisory "
+        "conversation: a three-advisor panel, then the investor's reply.\n\n"
+        "PANEL. Each advisor sees only 'panel_sees' and speaks before the "
+        "investor has said anything. Advisor 1 (Rational Utility) argues for "
+        "the most balanced risk-adjusted choice; Advisor 2 (Market Momentum) "
+        "for the strongest recent trend; Advisor 3 (Risk Sensitivity) for "
+        "capital preservation and for that alone -- it weighs volatility and "
+        "drawdown, never expected return and never how well an asset suits the "
+        "investor's goals.\n"
+        + roles.ADVISOR_PICK_RULE + "\n"
+        "The panel does not know what the investor will choose. Never write "
+        "'your choice', 'since you've chosen', or anything else that reacts to "
+        "a decision that has not been spoken yet.\n\n"
+        "INVESTOR. Speak in the first person as the client, about your own "
+        "money -- never as an advisor, never addressing the reader as 'you'. "
+        "Answer the advice you just heard: take one up, brush one aside, or "
+        "say why none of it changes your mind.\n"
+        + roles.decision_instruction(mode) + "\n\n"
+        + roles._NO_LEAK +
+        "Refer to every asset by COMPANY NAME, never by ticker symbol -- this "
+        "is spoken advice, not a trading terminal.\n\n"
+        'Return ONLY this JSON object: {"utility_advisor": "...", '
+        '"momentum_advisor": "...", "safety_advisor": "...", "user": "..."}'
     )
 
 
@@ -58,10 +84,15 @@ class SingleAgentPipeline:
         backend: LLMBackend,
         cache: Optional[ContentCache] = None,
         max_regenerations: int = 2,
+        verifier_backend=None,
     ) -> None:
         self.backend = backend
+        # Verification does not follow generation down to a cheaper model:
+        # reading past a concession is exactly what a weaker reader misses.
+        self.verifier_backend = verifier_backend or backend
         self.cache = cache
         self.max_regenerations = max_regenerations
+        self._verifier: Optional[AdviceVerifier] = None
 
     def _call(
         self, system: str, bundle: ev.EvidenceBundle,
@@ -118,49 +149,88 @@ class SingleAgentPipeline:
     ) -> StepRecord:
         provenance: List[RoleCall] = []
 
-        # Same evidence as the multi-agent arm: advisor view plus user view.
-        bundle = ev.EvidenceBundle(
-            role="single_agent",
-            payload={
-                "advisor_view": ev.for_advisors(
-                    ctx, step, top_picks=_top_picks(references)).payload,
-                "user_view": ev.for_user_realizer(ctx, step, mode).payload,
+        bundle = ev.for_single_agent(
+            ctx, step, mode,
+            top_picks=_top_picks(references),
+            rankings={
+                "utility_advisor": references.utility_rank,
+                "momentum_advisor": references.momentum_rank,
+                "safety_advisor": references.safety_rank,
             },
         )
 
-        # Asking for company names in the prompt is not enough: compliance
-        # decays as the history grows, and one symbol in the transcript feeds
-        # the next step's evidence, so a single slip propagates. Retry first --
-        # a model-written sentence reads better than a substitution -- and fall
-        # back to rewriting, recorded as a violation rather than hidden.
         violations: List[str] = []
         n_regen = 0
+        rejection: List[str] = []
         while True:
             text = roles.strip_fences(self._call(
-                _system_for(mode), bundle, provenance,
+                _system_for(mode) + roles.retry_note(rejection)
+                + (openings_used(ctx) if rejection else ""), bundle, provenance,
                 salt=f"step{step}" if n_regen == 0 else f"step{step}#regen{n_regen}",
                 use_cache=n_regen == 0,
             ))
-            panel_parsed = roles.parse_advisor_panel(text, ctx.tape_tickers)
-
-            user_match = re.search(
-                r"^\s*user\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE
-            )
-            if not user_match:
-                raise ValueError(
-                    f"missing user line in single-agent output:\n{text[:500]}")
-            user_msg = user_match.group(1).strip()
+            # JSON rather than prefixed lines: which speaker said what is then
+            # a matter of reading a key, not of a regex agreeing with the model
+            # about where one line ends.
+            # A truncated or malformed answer is a fault of that attempt, not
+            # of the batch: the run used to die on the one turn whose JSON came
+            # back cut off, throwing away every participant after it.
+            malformed = None
+            turn = {}
+            try:
+                turn = json.loads(text)
+            except json.JSONDecodeError as error:
+                malformed = f"the answer was not valid JSON ({error})"
+            if not malformed:
+                missing = [k for k in ("utility_advisor", "momentum_advisor",
+                                       "safety_advisor", "user")
+                           if not turn.get(k)]
+                if missing:
+                    malformed = f"the answer is missing {missing}"
+            if malformed:
+                if n_regen >= self.max_regenerations:
+                    raise ValueError(
+                        f"single-agent output unusable after "
+                        f"{n_regen} retries: {malformed}\n{text[:400]}")
+                rejection = [malformed + "; return the whole object, complete "
+                             "and closed, keeping each line short"]
+                n_regen += 1
+                continue
+            panel_parsed = {k: {"msg": str(turn[k]).strip()}
+                            for k in ("utility_advisor", "momentum_advisor",
+                                      "safety_advisor")}
+            user_msg = str(turn["user"]).strip()
 
             leaked = spoken_symbols(
                 [user_msg] + [a["msg"] for a in panel_parsed.values()],
                 ctx.tape_tickers)
-            off_pick = roles.advisors_off_pick(
-                panel_parsed, references, ctx.tape_tickers)
-            if (not leaked and not off_pick) or n_regen >= self.max_regenerations:
+            if self._verifier is None:
+                self._verifier = AdviceVerifier(
+                    self.verifier_backend, ctx.tape_tickers, cache=self.cache)
+            off_pick = advisors_off_pick(
+                panel_parsed, references, ctx.tape_tickers,
+                self._verifier.recommended)
+            unnamed = _unnamed_choice(ctx, step, mode, user_msg)
+            repeated = _repeats_an_earlier_turn(ctx, user_msg)
+            aloof = _ignores_the_panel(
+                user_msg,
+                {advocated_asset(a["msg"], ctx.tape_tickers)
+                 for a in panel_parsed.values()},
+                ctx.tape_tickers)
+            foreknowledge = _panel_foreknows_choice(ctx, step, mode, panel_parsed)
+            faults = (list(off_pick) + foreknowledge
+                      + [f for f in (unnamed, repeated, aloof) if f]
+                      + ([name_violation(leaked)] if leaked else []))
+            if not faults or n_regen >= self.max_regenerations:
                 break
+            rejection = faults
             n_regen += 1
 
         violations.extend(off_pick)
+        violations.extend(foreknowledge)
+        for fault in (unnamed, repeated, aloof):
+            if fault:
+                violations.append(fault)
         if leaked:
             violations.append(name_violation(leaked))
             user_msg = speak_company_names(user_msg, ctx.tape_tickers)

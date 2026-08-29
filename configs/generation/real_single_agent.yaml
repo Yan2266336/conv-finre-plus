@@ -1,7 +1,8 @@
 # Single-agent control arm for the §5.7 paired comparison. Model mix follows configs/uploaded_data_real.yaml;
-# It consumes exactly the same evidence bundle as the multi-agent arm and emits
-# the whole turn in one call, so the only difference between the arms is the
-# generation architecture. Uses gpt-4o.
+# It is given the same evidence as the multi-agent arm, in the same two
+# sections, and emits the whole turn in one call. Note that the arms differ in
+# model as well as architecture -- this one runs on gpt-4o-mini throughout,
+# against a four-vendor mix -- so a gap between them is not architecture alone.
 #
 # Secrets come from .env (gitignored). Never inline a key here.
 run_name: real_single_agent
@@ -22,8 +23,28 @@ max_regenerations: 2
 backends:
   single_agent:
     provider: openai
+    model: gpt-5.6-luna
+    api_key: ${OPENAI_API_KEY}
+    # This model rejects `temperature` outright, and its reasoning is billed
+    # against the output budget, so the budget covers the thinking as well as
+    # the four lines.
+    generation:
+      temperature: null
+      # The four lines come to about 270 tokens; the rest of this budget is
+      # the model's reasoning, which is billed against it. At 3000 the JSON
+      # came back cut off mid-string on the longer turns.
+      max_output_tokens: 8000
+
+  # Checking which asset a line argues for is what catches an advisor that
+  # satisfies the wording of the rule while recommending something else
+  # ("Amazon is the safest option. However, Merck ... is the fitting choice").
+  # A weaker reader misses exactly that, so verification does not follow
+  # generation down to the cheaper model. The multi-agent arm verifies with
+  # gpt-4o too, so the check is the same on both sides of the comparison.
+  advice_verifier:
+    provider: openai
     model: gpt-4o
     api_key: ${OPENAI_API_KEY}
     generation:
-      temperature: 0.4
-      max_output_tokens: 900
+      temperature: 0.0
+      max_output_tokens: 30
