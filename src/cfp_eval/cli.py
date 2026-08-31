@@ -1,0 +1,88 @@
+"""python -m cfp_eval.cli --config configs/eval/<name>.yaml [--model NAME]"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from .backends.base import GenerationParams
+from .backends.factory import build_backend
+from .config import load_eval_config
+from .dataset import find_conditions
+from .plan import describe, group_by_prompts
+from .runner import run_grouped
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Score models on Conv-FinRe+")
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--model", action="append", default=None,
+                    help="run only these models from the config (repeatable)")
+    ap.add_argument("--condition", action="append", default=None,
+                    help="override the config's condition patterns")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="first N records per condition, for a smoke run")
+    ap.add_argument("--no-resume", action="store_true")
+    ap.add_argument("--list", action="store_true",
+                    help="show what would run, without calling any model")
+    ap.add_argument("--describe", metavar="MODEL",
+                    help="print one model's serving needs as shell variables, "
+                         "for a launcher to read")
+    args = ap.parse_args()
+
+    cfg = load_eval_config(args.config)
+
+    if args.describe:
+        from .backends.factory import needs_server, serving_spec
+
+        spec = cfg.models.get(args.describe)
+        if spec is None:
+            raise SystemExit(
+                f"{args.describe!r} is not in {args.config}. Known models: "
+                + ", ".join(sorted(cfg.models)))
+        serve = serving_spec(spec)
+        print(f"CFP_NEEDS_SERVER={int(needs_server(spec))}")
+        print(f"CFP_KIND={spec.get('kind','')}")
+        print(f"CFP_MODEL_PATH={serve.get('model_path', spec.get('model',''))}")
+        print(f"CFP_TP={serve.get('tp', 1)}")
+        print(f"CFP_CONTEXT_LENGTH={serve.get('context_length', 32768)}")
+        print(f"CFP_MEM_FRACTION={serve.get('mem_fraction', 0.85)}")
+        return
+    patterns = args.condition or cfg.conditions
+    paths = find_conditions(cfg.dataset_root, patterns)
+    if not paths:
+        raise SystemExit(
+            f"no condition files under {cfg.dataset_root} matching {patterns}")
+
+    wanted = args.model or list(cfg.models)
+    missing = [m for m in wanted if m not in cfg.models]
+    if missing:
+        raise SystemExit(f"not in the config: {missing}")
+
+    groups = group_by_prompts(paths)
+    if args.list:
+        print(f"{len(wanted)} 个模型:")
+        for m in wanted:
+            print(f"  {m}: {cfg.models[m].get('kind')} {cfg.models[m].get('model')}")
+        print(describe(groups))
+        return
+    print(describe(groups), flush=True)
+
+    params = GenerationParams(
+        temperature=cfg.temperature, top_p=cfg.top_p,
+        max_tokens=cfg.max_tokens, seed=cfg.seed,
+    )
+    for name in wanted:
+        backend = build_backend(cfg.models[name])
+        run_grouped(
+            backend, paths, cfg.output_root, params=params,
+            batch_size=cfg.batch_size,
+            limit=args.limit if args.limit is not None else cfg.limit,
+            model_name=name, resume=not args.no_resume,
+        )
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
+
+
+if __name__ == "__main__":
+    main()

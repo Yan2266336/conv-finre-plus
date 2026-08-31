@@ -160,6 +160,27 @@ def _ignores_the_panel(msg: str, panel_picks, candidates) -> Optional[str]:
             + " and say what you are doing with that recommendation")
 
 
+def _forbidden_terms(texts) -> List[str]:
+    """Benchmark vocabulary that reached user-facing prose.
+
+    Generation used to leave this to the prompt and the critic while the
+    dataset stage enforced it deterministically, so a turn could pass here and
+    be rejected there -- "keeping it at the top of my safety ranking" contains
+    the name of a reference view, which tells the reader a ranking exists and
+    what heads it. The two stages now apply the same rule, matched as substrings
+    exactly as the dataset stage does: "safety ranking" contains "safety rank".
+    """
+    from .roles import FORBIDDEN_TERMS
+
+    found = []
+    for text in texts:
+        lowered = (text or "").lower()
+        for term in FORBIDDEN_TERMS:
+            if term in lowered and term not in found:
+                found.append(term)
+    return found
+
+
 class MultiAgentPipeline:
     def __init__(
         self,
@@ -339,15 +360,21 @@ class MultiAgentPipeline:
             # because the record then carries the reason an earlier draft was
             # thrown away.
             repeated = _repeats_an_earlier_turn(ctx, user_parsed["msg"])
+            said = _forbidden_terms(
+                [user_parsed["msg"]] + [a["msg"] for a in parsed.values()])
+            benchmark_words = (
+                [f"the turn uses benchmark vocabulary a reader must never see: "
+                 + ", ".join(said)] if said else [])
             aloof = _ignores_the_panel(
                 user_parsed["msg"],
                 {advocated_asset(a["msg"], ctx.tape_tickers)
                  for a in parsed.values()},
                 ctx.tape_tickers)
-            attempt_faults = list(critique["violations"]) + [
-                f for f in (unnamed, repeated, aloof) if f]
+            attempt_faults = (list(critique["violations"]) + benchmark_words
+                              + [f for f in (unnamed, repeated, aloof) if f])
             if (decision["accept"] and critique["ok"] and not leaked
-                    and not unnamed and not repeated and not aloof):
+                    and not unnamed and not repeated and not aloof
+                    and not said):
                 attempt_faults = []
                 break
             if n_regen >= self.max_regenerations:

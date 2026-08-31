@@ -40,8 +40,24 @@ class SampleRow:
     harness_metrics: Dict[str, float]
 
 
+# Reasoning models emit their working before the answer. Qwen3 wraps it in
+# <think>...</think>, and leaving it in front of the JSON means the first
+# brace found belongs to the reasoning rather than to the answer.
+_THINK = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_OPEN_THINK = re.compile(r"^.*?</(think|thinking|reasoning)>", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_reasoning(text: str) -> str:
+    out = _THINK.sub("", text or "")
+    # A block that opens and never closes ran out of budget: nothing after it
+    # is an answer, but a stray opener before one should not hide it either.
+    if "</think>" in out.lower() or "</thinking>" in out.lower():
+        out = _OPEN_THINK.sub("", out)
+    return out.strip()
+
+
 def _strip_fences(text: str) -> str:
-    out = (text or "").strip()
+    out = _strip_reasoning(text)
     out = re.sub(r"^```(?:json)?\s*", "", out, flags=re.IGNORECASE)
     return re.sub(r"\s*```$", "", out).strip()
 

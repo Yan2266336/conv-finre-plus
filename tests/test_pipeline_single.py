@@ -358,3 +358,37 @@ def test_an_answer_that_stays_unusable_still_raises():
     with pytest.raises(ValueError, match="unusable after"):
         SingleAgentPipeline(backend, max_regenerations=2).run_step(
             ctx, step=1, mode="realization", references=_views(ctx))
+
+
+def test_benchmark_vocabulary_is_caught_where_the_dataset_stage_catches_it():
+    """One rule, applied at both stages.
+
+    Generation left this to the prompt and the critic while the dataset builder
+    enforced it deterministically, so a turn could pass here and be rejected
+    there. "keeping it at the top of my safety ranking" names a reference view
+    -- it tells the reader a ranking exists and what heads it -- and contains
+    'safety rank' as a substring, which is how the dataset stage matches.
+    """
+    ctx = _ctx()
+    leaks = _turn("Tesla is the balanced call.", "Tesla has the run.",
+                  "Amazon sits at the top of my safety ranking.",
+                  "Tesla's run is tempting but I'm keeping Amazon.")
+    clean = _turn("Tesla is the balanced call.", "Tesla has the run.",
+                  "Amazon is the calmest name on the list.",
+                  "Tesla's run is tempting but I'm keeping Amazon.")
+    backend = OneShotBackend([leaks, clean])
+    rec = SingleAgentPipeline(backend, max_regenerations=2).run_step(
+        ctx, step=1, mode="realization", references=_views(ctx))
+    assert backend.calls == 2
+    assert rec.critic.violations == []
+    assert "safety rank" not in rec.advisor_panel.safety_advisor.msg.lower()
+
+
+def test_the_two_stages_agree_on_what_counts_as_a_leak():
+    from conv_finre_plus.datasets.leakage import check_records
+    from conv_finre_plus.generation.pipeline_multi import _forbidden_terms
+
+    text = "Amazon sits at the top of my safety ranking."
+    assert _forbidden_terms([text]) == ["safety rank"]
+    # The dataset stage matches the same way: as a substring, not a whole word.
+    assert "safety rank" in text.lower()

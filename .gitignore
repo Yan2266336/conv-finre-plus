@@ -16,6 +16,10 @@ __pycache__/
 outputs/
 results/
 .cache/
+cache/
+.hf/
+logs/
 
 # OS
 .DS_Store
+scripts/site.sh

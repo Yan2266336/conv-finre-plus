@@ -1,0 +1,89 @@
+# Every model the benchmark can be run against, hosted and local alike.
+#
+# scripts/run_eval.sh reads this: models with kind `sglang_served` get a server
+# started for them and torn down afterwards, everything else is called
+# directly. Adding a model means adding an entry here and nothing else.
+#
+# Keys come from .env (OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY) and
+# are never written in this file.
+run_name: cfp_eval
+dataset_root: outputs/cfp_datasets
+output_root: outputs/cfp_eval
+
+# Which decision points to score on. Substrings, matched against the condition
+# file names. The default three are the ones worth having first: the baseline,
+# the floor with no conversation at all, and the control that keeps the same
+# amount of history but makes it someone else's -- a model scoring the same on
+# that one was not reading the history.
+conditions:
+  - hist-full__src-human__arch-multi_agent
+  - hist-market_only__src-human__arch-multi_agent
+  - hist-wrong_user__src-human__arch-multi_agent
+
+temperature: 0.0
+# A reasoning model spends most of this on its working before the answer, which
+# is about 60 tokens. At 512 every Qwen3 response was still inside <think> when
+# it was cut off and none of them parsed.
+max_tokens: 4096
+batch_size: 32
+resume: true
+
+models:
+  # ---------------------------------------------------------------- hosted --
+  gpt-4o:
+    kind: openai
+    model: gpt-4o
+    api_key_env: OPENAI_API_KEY
+    concurrency: 8
+
+  gpt-5.6-luna:
+    kind: openai
+    model: gpt-5.6-luna
+    api_key_env: OPENAI_API_KEY
+    concurrency: 8
+
+  claude-sonnet-5:
+    kind: anthropic
+    model: claude-sonnet-5
+    api_key_env: ANTHROPIC_API_KEY
+    concurrency: 4
+
+  deepseek-v4-flash:
+    kind: openai_compatible
+    model: deepseek-v4-flash
+    api_key_env: DEEPSEEK_API_KEY
+    base_url: https://api.deepseek.com
+    concurrency: 8
+
+  # ----------------------------------------------------------------- local --
+  # `tp` must match the GPU count the job asks for: run_eval.sh checks this and
+  # refuses rather than letting the server fail half a minute in.
+  qwen3-8b:
+    kind: sglang_served
+    model: Qwen/Qwen3-8B
+    concurrency: 16
+    serve: {tp: 1, context_length: 32768, mem_fraction: 0.85}
+
+  qwen3-32b:
+    kind: sglang_served
+    model: Qwen/Qwen3-32B
+    concurrency: 16
+    serve: {tp: 2, context_length: 32768, mem_fraction: 0.85}
+
+  llama-3.1-8b-instruct:
+    kind: sglang_served
+    model: meta-llama/Llama-3.1-8B-Instruct
+    concurrency: 16
+    serve: {tp: 1, context_length: 32768, mem_fraction: 0.85}
+
+  llama-3.3-70b-instruct:
+    kind: sglang_served
+    model: meta-llama/Llama-3.3-70B-Instruct
+    concurrency: 16
+    serve: {tp: 4, context_length: 32768, mem_fraction: 0.90}
+
+  mistral-small-instruct:
+    kind: sglang_served
+    model: mistralai/Mistral-Small-Instruct-2409
+    concurrency: 16
+    serve: {tp: 1, context_length: 32768, mem_fraction: 0.85}

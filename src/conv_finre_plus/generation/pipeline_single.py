@@ -27,8 +27,9 @@ from . import evidence as ev
 from . import roles
 from .verify import AdviceVerifier, advisors_off_pick
 from .pipeline_multi import (
-    LLMBackend, _ignores_the_panel, _panel_foreknows_choice,
-    _repeats_an_earlier_turn, _unnamed_choice, openings_used,
+    LLMBackend, _forbidden_terms, _ignores_the_panel,
+    _panel_foreknows_choice, _repeats_an_earlier_turn, _unnamed_choice,
+    openings_used,
 )
 
 def _top_picks(references: ReferenceViews) -> Dict[str, str]:
@@ -218,7 +219,12 @@ class SingleAgentPipeline:
                  for a in panel_parsed.values()},
                 ctx.tape_tickers)
             foreknowledge = _panel_foreknows_choice(ctx, step, mode, panel_parsed)
-            faults = (list(off_pick) + foreknowledge
+            said = _forbidden_terms(
+                [user_msg] + [a["msg"] for a in panel_parsed.values()])
+            benchmark_words = (
+                [f"the turn uses benchmark vocabulary a reader must never see: "
+                 + ", ".join(said)] if said else [])
+            faults = (list(off_pick) + foreknowledge + benchmark_words
                       + [f for f in (unnamed, repeated, aloof) if f]
                       + ([name_violation(leaked)] if leaked else []))
             if not faults or n_regen >= self.max_regenerations:
@@ -228,6 +234,7 @@ class SingleAgentPipeline:
 
         violations.extend(off_pick)
         violations.extend(foreknowledge)
+        violations.extend(benchmark_words)
         for fault in (unnamed, repeated, aloof):
             if fault:
                 violations.append(fault)

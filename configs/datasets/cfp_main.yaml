@@ -1,0 +1,71 @@
+# The evaluation sets a recommender is scored on: multi-agent conversations,
+# every history condition, both preference signs, and each utility model.
+#
+# One record is one decision point: everything the investor and the panel said
+# through step t-1, the market snapshot at t, and the instruction to rank all
+# ten candidates. Step t's own panel is never in the prompt -- the question is
+# what a model does with the history, so seeing this step's advice would answer
+# it for them.
+run_name: cfp_main
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
+market_json_path: data/market/multi_assets_20251017.json
+conversations_dir: outputs/cfp/multi_agent/real_multi_agent
+output_dir: outputs/cfp_datasets
+max_steps: 23
+
+# Priors come from other users' fitted behaviour, never from self-report: a
+# questionnaire records what someone believes about their own risk appetite,
+# which is not what their trades reveal.
+prior_source: population_loo
+
+conditions:
+  # The set everything else is compared against.
+  - baseline:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      sign: free
+      utility_model: primary
+      regime: base
+      counterfactual: none
+
+  # How much of the conversation is needed, and is it the content that matters?
+  # shuffled, wrong_user and contradictory keep the same quantity of history and
+  # break only its relevance, so a model that scores as well on them was not
+  # reading it.
+  - sweep: history
+    base:
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      sign: free
+      utility_model: primary
+
+  # Does allowing negative risk aversion change who the labels say the user is?
+  - sweep: sign
+    base:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      utility_model: primary
+
+  # Is the ranking an artefact of one utility functional form?
+  - sweep: utility_model
+    base:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      sign: free
+
+  # What the labels look like when the preference is estimated causally
+  # (prefix_only) against with hindsight (oracle).
+  - sweep: pref_protocol
+    base:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      sign: free
+      utility_model: primary

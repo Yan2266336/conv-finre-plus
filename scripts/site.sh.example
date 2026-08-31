@@ -1,0 +1,27 @@
+# Site settings for scripts/run_eval.sh, copied to scripts/site.sh and edited.
+#
+# Everything here has a default the script works out on its own; this file is
+# for the cases where it cannot. It is sourced, so it is ordinary shell.
+#
+#   cp scripts/site.sh.example scripts/site.sh
+#
+# scripts/site.sh is gitignored, so each machine keeps its own.
+
+# The interpreter with cfp_eval's dependencies. By default the script uses
+# whichever python is active, so this is only needed when submitting to a
+# scheduler that starts from a different environment than your shell.
+# CFP_PYTHON=/path/to/env/bin/python
+#
+# Anything set here is picked up because this file is sourced;
+# `export` is not needed.
+
+# Modules to load before serving a local model. SGLang JIT-compiles kernels and
+# needs a real nvcc; on a cluster that is usually a module rather than a system
+# install. Leave unset where CUDA is already on PATH.
+# CFP_MODULES="CUDA/12.8.0 GCC/13.3.0"
+
+# Scheduler defaults, used when submitting.
+# CFP_PARTITION=gpu
+# CFP_ACCOUNT=your_account
+# CFP_TIME=08:00:00
+# CFP_MEM=200G

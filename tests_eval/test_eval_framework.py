@@ -1,0 +1,271 @@
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from cfp_eval.backends.base import GenerationParams
+from cfp_eval.backends.factory import build_backend
+from cfp_eval.backends.local import EchoBackend
+from cfp_eval.dataset import answered_ids, find_conditions, read_condition
+from cfp_eval.plan import group_by_prompts, prompt_fingerprint
+from cfp_eval.runner import replay_group, run_condition, run_grouped
+
+TICKERS = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
+
+
+def _record(i, labels=None):
+    return {
+        "id": f"User_0_step_{i}", "user_id": "User_0", "step": i, "date": "",
+        "messages": [{"role": "user", "content": f"rank them at step {i}"}],
+        "labels": labels or {"utility_rank": TICKERS, "user_choice": "AMZN"},
+        "meta": {"candidate_tickers": TICKERS, "condition": {"history": "full"}},
+    }
+
+
+def _write(path, n=3, labels=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for i in range(1, n + 1):
+            handle.write(json.dumps(_record(i, labels)) + "\n")
+    return path
+
+
+def _answer(order=None):
+    return json.dumps({"final_rank": order or TICKERS})
+
+
+def test_a_valid_permutation_is_recorded_as_one(tmp_path):
+    cond = _write(tmp_path / "data" / "hist-full__x.jsonl")
+    backend = EchoBackend(replies=[_answer()])
+    report = run_condition(backend, cond, tmp_path / "out", batch_size=2)
+
+    assert report.asked == 3 and report.perm_valid == 3 and report.json_valid == 3
+    rows = [json.loads(l) for l in report.path.open()]
+    assert [r["doc"]["id"] for r in rows] == [f"User_0_step_{i}" for i in (1, 2, 3)]
+
+
+def test_an_unusable_answer_is_kept_rather_than_dropped(tmp_path):
+    """A model that cannot produce a permutation is a finding, not an error.
+
+    Dropping the record would quietly change the denominator every rate is
+    computed over.
+    """
+    cond = _write(tmp_path / "data" / "hist-full__x.jsonl")
+    backend = EchoBackend(replies=["I cannot rank these."])
+    report = run_condition(backend, cond, tmp_path / "out", batch_size=2)
+
+    assert report.asked == 3 and report.perm_valid == 0
+    rows = [json.loads(l) for l in report.path.open()]
+    assert len(rows) == 3
+    assert rows[0]["filtered_resps"] == ["I cannot rank these."]
+
+
+def test_a_partial_ranking_is_not_counted_as_valid(tmp_path):
+    cond = _write(tmp_path / "data" / "hist-full__x.jsonl")
+    backend = EchoBackend(replies=[json.dumps({"final_rank": TICKERS[:5]})])
+    report = run_condition(backend, cond, tmp_path / "out", batch_size=2)
+    assert report.json_valid == 3 and report.perm_valid == 0
+
+
+def test_a_second_run_asks_only_for_what_is_missing(tmp_path):
+    """Runs outlive job limits and API budgets, so resuming is the normal case."""
+    cond = _write(tmp_path / "data" / "hist-full__x.jsonl", n=4)
+    first = EchoBackend(replies=[_answer()])
+    run_condition(first, cond, tmp_path / "out", batch_size=2, limit=2)
+
+    second = EchoBackend(replies=[_answer()])
+    report = run_condition(second, cond, tmp_path / "out", batch_size=2)
+    assert report.reused == 2 and report.asked == 2
+    assert len(second.seen) == 2
+
+
+def test_no_resume_starts_the_file_again(tmp_path):
+    cond = _write(tmp_path / "data" / "hist-full__x.jsonl")
+    run_condition(EchoBackend(replies=[_answer()]), cond, tmp_path / "out")
+    report = run_condition(EchoBackend(replies=[_answer()]), cond,
+                           tmp_path / "out", resume=False)
+    assert report.asked == 3 and report.reused == 0
+
+
+def test_a_truncated_line_does_not_hide_the_records_after_it(tmp_path):
+    path = tmp_path / "samples_cfp.jsonl"
+    path.write_text(
+        json.dumps({"doc": {"id": "User_0_step_1"}}) + "\n" + '{"doc": {"id"',
+        encoding="utf-8")
+    # The half-written line and everything after it must be redone.
+    assert answered_ids(path) == {"User_0_step_1"}
+
+
+def test_conditions_differing_only_in_labels_are_one_prompt_group(tmp_path):
+    """Eight of the built conditions share a prompt set.
+
+    Running them separately pays for the same completions eight times.
+    """
+    a = _write(tmp_path / "d" / "hist-full__util-primary.jsonl",
+               labels={"utility_rank": TICKERS, "user_choice": "AMZN"})
+    b = _write(tmp_path / "d" / "hist-full__util-vol.jsonl",
+               labels={"utility_rank": list(reversed(TICKERS)), "user_choice": "TSLA"})
+    c = _write(tmp_path / "d" / "hist-market_only__util-primary.jsonl", n=2)
+
+    groups = group_by_prompts([a, b, c])
+    assert prompt_fingerprint(a) == prompt_fingerprint(b)
+    assert len(groups) == 2
+    shared = [g for g in groups if len(g.paths) == 2][0]
+    assert {p.name for p in shared.paths} == {a.name, b.name}
+
+
+def test_the_group_is_asked_once_and_the_answers_fan_out(tmp_path):
+    a = _write(tmp_path / "d" / "hist-full__util-primary.jsonl")
+    b = _write(tmp_path / "d" / "hist-full__util-vol.jsonl",
+               labels={"utility_rank": list(reversed(TICKERS)), "user_choice": "TSLA"})
+    backend = EchoBackend(replies=[_answer()])
+    reports = run_grouped(backend, [a, b], tmp_path / "out", model_name="m")
+
+    assert len(backend.seen) == 3, "one call per record, not one per condition"
+    asked = [r for r in reports if r.asked]
+    echoed = [r for r in reports if not r.asked]
+    assert len(asked) == 1 and len(echoed) == 1
+    # The reused file carries its own labels, not the leader's.
+    row = json.loads((tmp_path / "out" / "hist-full__util-vol" / "m"
+                      / "samples_cfp.jsonl").open().readline())
+    assert row["doc"]["labels"]["user_choice"] == "TSLA"
+    assert row["filtered_resps"] == [_answer()]
+
+
+def test_the_output_is_what_the_analysis_layer_reads(tmp_path):
+    """No adapter between a run and the analysis.
+
+    Parsing is imported from the analysis layer rather than reimplemented, so
+    a response counted valid here is counted valid there.
+    """
+    from conv_finre_plus.analysis.loaders import load_samples
+
+    cond = _write(tmp_path / "d" / "hist-full__x.jsonl")
+    backend = EchoBackend(replies=[_answer()])
+    report = run_condition(backend, cond, tmp_path / "out")
+
+    rows = load_samples(report.path, model="m", condition_name="hist-full")
+    assert len(rows) == 3
+    assert rows[0].final_rank == TICKERS
+    assert rows[0].perm_valid and rows[0].labels["user_choice"] == "AMZN"
+
+
+def test_a_backend_returning_the_wrong_count_is_refused(tmp_path):
+    class Short:
+        name = "short"; model = "short"
+
+        def generate(self, batch, params):
+            return ["x"] * (len(batch) - 1)
+
+    cond = _write(tmp_path / "d" / "hist-full__x.jsonl")
+    with pytest.raises(RuntimeError, match="line up by position"):
+        run_condition(Short(), cond, tmp_path / "out")
+
+
+def test_unknown_backend_kind_is_named_in_the_error():
+    with pytest.raises(ValueError, match="unknown backend kind"):
+        build_backend({"kind": "not_a_backend"})
+
+
+def test_a_quota_failure_is_not_retried():
+    from cfp_eval.backends.api import _is_transient
+
+    assert _is_transient(RuntimeError("429 rate limit, please slow down"))
+    assert not _is_transient(RuntimeError("429 insufficient_quota"))
+    assert not _is_transient(RuntimeError("invalid api key"))
+
+
+def test_engine_specific_settings_reach_the_engine(monkeypatch):
+    """The two engines name the same ideas differently.
+
+    gpu_memory_utilization against mem_fraction_static: a config carrying one
+    of them must not have it quietly dropped on the way through.
+    """
+    import sys, types
+
+    seen = {}
+
+    class FakeEngine:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    fake_sgl = types.ModuleType("sglang"); fake_sgl.Engine = FakeEngine
+    fake_tf = types.ModuleType("transformers")
+    fake_tf.AutoTokenizer = types.SimpleNamespace(
+        from_pretrained=lambda *a, **k: object())
+    monkeypatch.setitem(sys.modules, "sglang", fake_sgl)
+    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+
+    from cfp_eval.backends.local import SGLangBackend
+    SGLangBackend(model="m", mem_fraction_static=0.85)
+    assert seen["mem_fraction_static"] == 0.85
+
+
+def test_a_reasoning_block_does_not_hide_the_answer():
+    """Qwen3 and its kin write their working first.
+
+    Left in place, the first brace found belongs to the reasoning rather than
+    to the answer -- and a run where every response opened with <think> parsed
+    as zero valid rankings out of twenty.
+    """
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    answer = json.dumps({"final_rank": TICKERS})
+    assert parse_final_rank(f"<think>weighing it up</think>{answer}", TICKERS) == TICKERS
+    # A brace inside the reasoning must not be mistaken for the answer.
+    noise = '<think>maybe {"final_rank": ["TSLA"]}? no</think>' + answer
+    assert parse_final_rank(noise, TICKERS) == TICKERS
+    # Reasoning that never finished has no answer in it.
+    assert parse_final_rank("<think>still going", TICKERS) is None
+
+
+def test_a_limited_run_fans_out_only_what_it_asked_for(tmp_path):
+    """A trial run answers a prefix, so the reuse covers the same prefix.
+
+    Demanding answers for every record made `--limit 3` fail as though the
+    prompt grouping were wrong.
+    """
+    a = _write(tmp_path / "d" / "hist-full__util-primary.jsonl", n=5)
+    b = _write(tmp_path / "d" / "hist-full__util-vol.jsonl", n=5,
+               labels={"utility_rank": TICKERS, "user_choice": "TSLA"})
+    reports = run_grouped(EchoBackend(replies=[_answer()]), [a, b],
+                          tmp_path / "out", model_name="m", limit=3)
+    assert all(r.total == 3 for r in reports)
+    rows = list((tmp_path / "out" / "hist-full__util-vol" / "m"
+                 / "samples_cfp.jsonl").open())
+    assert len(rows) == 3
+
+
+def test_a_fully_resumed_condition_does_not_report_zero(tmp_path, capsys):
+    """The share is over what was answered, not over what this run asked for.
+
+    A condition served entirely from an earlier run asked for nothing, and
+    dividing by that printed 0.0% for work that had succeeded.
+    """
+    cond = _write(tmp_path / "d" / "hist-full__x.jsonl", n=3)
+    run_grouped(EchoBackend(replies=[_answer()]), [cond], tmp_path / "out",
+                model_name="m")
+    capsys.readouterr()
+
+    run_grouped(EchoBackend(replies=[_answer()]), [cond], tmp_path / "out",
+                model_name="m")
+    line = capsys.readouterr().out
+    assert "可解析排名 100.0%" in line, line
+    assert "可解析排名 0.0%" not in line, line
+
+
+def test_an_earlier_larger_run_does_not_inflate_a_smaller_one(tmp_path, capsys):
+    """A file may hold more answers than this run reports on.
+
+    Counting all of them against a `--limit 3` denominator produced 166.7%.
+    """
+    cond = _write(tmp_path / "d" / "hist-full__x.jsonl", n=10)
+    run_condition(EchoBackend(replies=[_answer()]), cond, tmp_path / "out",
+                  model_name="m", limit=10)
+    capsys.readouterr()
+
+    run_grouped(EchoBackend(replies=[_answer()]), [cond], tmp_path / "out",
+                model_name="m", limit=3)
+    line = capsys.readouterr().out
+    assert "3 条" in line and "可解析排名 100.0%" in line, line
