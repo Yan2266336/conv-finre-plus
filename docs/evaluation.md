@@ -30,6 +30,30 @@ already reads, so nothing sits between a run and the scoring.
 Runs resume by default: re-submitting after a job hits its time limit, or after
 a key runs out of credit, asks only for what is missing.
 
+## Publishing results
+
+```bash
+bash scripts/run_eval.sh gpt-4o --upload --hub-repo me/cfp-results
+bash scripts/run_eval.sh gpt-4o --dry-run-upload --hub-repo me/cfp-results
+```
+
+Local files are written and kept regardless; the upload is a copy. It happens
+only when asked for, because it cannot be undone — a repository can be deleted,
+but not un-downloaded. Repositories are private unless `--public` is given as
+well, and the report says which before sending.
+
+What is sent is `samples_cfp.jsonl` and `run_meta.json`: the models' answers,
+the labels they are scored against, and how the run was configured. The
+conversations themselves are not part of a results upload.
+
+Everything is checked against `data/questionnaires/pseudonym_map.json` first,
+and a real name anywhere in it refuses the upload. A missing map refuses it
+too: unchecked is not the same as clean. Keep that map current -- it is written
+by each generation run, so a two-participant test run leaves it describing two
+people, and the check is then only as wide as that.
+
+Set `HF_TOKEN` in `.env`, or run `huggingface-cli login`.
+
 ## Which conditions to run
 
 The default three answer the question the benchmark exists for:

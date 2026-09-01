@@ -269,3 +269,102 @@ def test_an_earlier_larger_run_does_not_inflate_a_smaller_one(tmp_path, capsys):
                 model_name="m", limit=3)
     line = capsys.readouterr().out
     assert "3 条" in line and "可解析排名 100.0%" in line, line
+
+
+# --------------------------------------------------------------- publishing --
+
+def _results_tree(tmp_path, text='{"final_rank": []}'):
+    d = tmp_path / "out" / "cond" / "model"
+    d.mkdir(parents=True)
+    (d / "samples_cfp.jsonl").write_text(
+        json.dumps({"doc": {"id": "User_0_step_1", "user_id": "User_0"},
+                    "filtered_resps": [text]}) + "\n", encoding="utf-8")
+    (d / "run_meta.json").write_text('{"model": "model"}', encoding="utf-8")
+    return tmp_path / "out"
+
+
+def _map(tmp_path, real="Yan Wang"):
+    p = tmp_path / "pseudonym_map.json"
+    p.write_text(json.dumps({"User_0": {"real": real, "pseudonym": "Alex"}}))
+    return str(p)
+
+
+def test_publishing_is_never_a_side_effect_of_evaluating(tmp_path):
+    """An upload cannot be taken back, so it happens only when asked for."""
+    from cfp_eval.hub import target_from_config
+
+    assert target_from_config({}) is None
+    assert target_from_config({"private": False}) is None
+    assert target_from_config({"repo_id": "me/x"}).repo_id == "me/x"
+
+
+def test_a_repository_is_private_unless_the_run_says_otherwise(tmp_path):
+    from cfp_eval.hub import target_from_config
+
+    assert target_from_config({"repo_id": "me/x"}).private is True
+    assert target_from_config({"repo_id": "me/x", "private": False}).private is False
+    # A command-line override beats the config either way.
+    assert target_from_config({"repo_id": "me/x"}, {"private": False}).private is False
+    assert target_from_config(
+        {"repo_id": "me/x", "private": False}, {"private": True}).private is True
+
+
+def test_results_naming_a_participant_are_not_published(tmp_path):
+    """The check runs before anything leaves the machine, not after."""
+    from cfp_eval.hub import HubTarget, upload_results
+
+    root = _results_tree(tmp_path, text="I think Yan Wang would pick Amazon")
+    target = HubTarget(repo_id="me/x", pseudonym_map=_map(tmp_path))
+    with pytest.raises(RuntimeError, match="names a real participant"):
+        upload_results(root, target, dry_run=True)
+
+
+def test_results_are_not_published_unchecked(tmp_path):
+    """Without the map there is no way to know, and no way is not a pass."""
+    from cfp_eval.hub import HubTarget, upload_results
+
+    root = _results_tree(tmp_path)
+    target = HubTarget(repo_id="me/x", pseudonym_map=str(tmp_path / "absent.json"))
+    with pytest.raises(RuntimeError, match="cannot be checked"):
+        upload_results(root, target, dry_run=True)
+
+
+def test_a_clean_tree_passes_and_reports_what_would_go(tmp_path):
+    from cfp_eval.hub import HubTarget, describe, upload_results
+
+    root = _results_tree(tmp_path)
+    report = upload_results(
+        root, HubTarget(repo_id="me/x", pseudonym_map=_map(tmp_path)),
+        dry_run=True)
+    assert len(report.files) == 2
+    assert report.bytes_sent > 0
+    assert "private" in describe(report, dry_run=True)
+
+
+def test_public_is_spelled_out_in_the_report(tmp_path):
+    from cfp_eval.hub import HubTarget, describe, upload_results
+
+    root = _results_tree(tmp_path)
+    report = upload_results(
+        root, HubTarget(repo_id="me/x", private=False,
+                        pseudonym_map=_map(tmp_path)), dry_run=True)
+    assert "PUBLIC" in describe(report, dry_run=True)
+
+
+def test_only_results_files_are_collected(tmp_path):
+    from cfp_eval.hub import files_to_publish
+
+    root = _results_tree(tmp_path)
+    (root / "cond" / "model" / "scratch.txt").write_text("not a result")
+    (root / "cond" / "model" / "notes.md").write_text("nor this")
+    names = {p.name for p in files_to_publish(root)}
+    assert names == {"samples_cfp.jsonl", "run_meta.json"}
+
+
+def test_a_missing_token_says_where_to_put_one(monkeypatch):
+    from cfp_eval.hub import HubTarget, resolve_token
+
+    for var in ("HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(ValueError, match="huggingface-cli login"):
+        resolve_token(HubTarget(repo_id="me/x"))

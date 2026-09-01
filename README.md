@@ -169,6 +169,36 @@ was still inside `<think>` when it was cut off and none of twenty parsed. The
 default is 4096, and parsing strips reasoning blocks — including any JSON the
 model wrote while thinking aloud.
 
+**Publishing to the Hugging Face Hub.** Results stay on disk either way; the
+upload is a copy, and it happens only when a run asks for it — an upload cannot
+be taken back, so it is never a side effect of evaluating.
+
+```bash
+bash scripts/run_eval.sh gpt-4o --upload --hub-repo me/cfp-results
+bash scripts/run_eval.sh gpt-4o --upload --hub-repo me/cfp-results --public
+bash scripts/run_eval.sh gpt-4o --dry-run-upload --hub-repo me/cfp-results
+```
+
+Or set it once in `configs/eval/models.yaml`, so `--upload` alone is enough:
+
+```yaml
+hub:
+  repo_id: me/cfp-results
+  private: true          # `--public` is still needed on the command line
+  repo_type: dataset
+```
+
+Repositories are private unless both the config and the command line say
+otherwise, and the report spells out which it is before the files go. Only
+`samples_cfp.jsonl` and `run_meta.json` are sent — not scratch files that
+happen to be in the tree.
+
+Before anything leaves the machine, the files are checked against the pseudonym
+map for the participants' real names, and a match refuses the upload. So does a
+missing map: without it there is no way to know, and no way to know is not a
+pass. The token comes from `HF_TOKEN` in `.env` or from `huggingface-cli
+login`.
+
 **What a run writes.**
 
 ```

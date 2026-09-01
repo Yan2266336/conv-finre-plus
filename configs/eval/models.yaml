@@ -28,6 +28,21 @@ max_tokens: 4096
 batch_size: 32
 resume: true
 
+# Publishing the results to the Hugging Face Hub. Nothing is published unless a
+# run asks for it with --upload: an upload cannot be taken back, so it is never
+# a side effect of evaluating. Local files are written either way and are never
+# removed.
+#
+#   bash scripts/run_eval.sh gpt-4o --upload
+#   bash scripts/run_eval.sh gpt-4o --upload --public
+#   bash scripts/run_eval.sh gpt-4o --dry-run-upload   # check, send nothing
+#
+# The token comes from HF_TOKEN in .env, or from `huggingface-cli login`.
+hub:
+  repo_id: ""            # e.g. your-org/conv-finre-plus-results
+  private: true          # public repositories need `--public` as well
+  repo_type: dataset
+
 models:
   # ---------------------------------------------------------------- hosted --
   gpt-4o:

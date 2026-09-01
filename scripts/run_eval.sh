@@ -35,6 +35,11 @@
 #    --condition SUBSTRING   run only conditions whose name contains this
 #                            (repeatable; overrides the config's list)
 #    --no-resume             start over instead of continuing a partial run
+#    --upload                publish the results to the Hugging Face Hub after
+#                            the run; local files are kept either way
+#    --dry-run-upload        run the publication checks, send nothing
+#    --hub-repo OWNER/NAME   the repository to publish to
+#    --public / --private    repository visibility (private by default)
 #    --config PATH           a different registry (default configs/eval/models.yaml)
 #    --output PATH           a different output root
 #
@@ -69,6 +74,12 @@
 #
 #    # More GPUs than the model asks for, and a longer wall clock
 #    CFP_GPUS=4 CFP_TIME=16:00:00 sbatch scripts/run_eval.sh llama-3.3-70b-instruct
+#
+#    # Evaluate, then publish the results to a private dataset repository
+#    bash scripts/run_eval.sh gpt-4o --upload --hub-repo me/cfp-results
+#
+#    # Check what would be published without sending it
+#    bash scripts/run_eval.sh gpt-4o --dry-run-upload --hub-repo me/cfp-results
 #
 #    # Several hosted models, one after another
 #    for m in gpt-4o claude-sonnet-5 deepseek-v4-flash; do
@@ -135,6 +146,11 @@ while [[ $# -gt 0 ]]; do
     --limit)       EXTRA+=(--limit "$2"); shift 2 ;;
     --condition)   EXTRA+=(--condition "$2"); shift 2 ;;
     --no-resume)   EXTRA+=(--no-resume); shift ;;
+    --upload)      EXTRA+=(--upload); shift ;;
+    --dry-run-upload) EXTRA+=(--dry-run-upload); shift ;;
+    --hub-repo)    EXTRA+=(--hub-repo "$2"); shift 2 ;;
+    --public)      EXTRA+=(--public); shift ;;
+    --private)     EXTRA+=(--private); shift ;;
     --config)      CONFIG="$2"; shift 2 ;;
     --output)      OUTPUT="$2"; shift 2 ;;
     -h|--help)     sed -n '2,120p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;

@@ -24,6 +24,19 @@ def main() -> None:
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--list", action="store_true",
                     help="show what would run, without calling any model")
+    ap.add_argument("--upload", action="store_true",
+                    help="publish the results to the Hugging Face Hub when the "
+                         "run finishes; local files are kept either way")
+    ap.add_argument("--hub-repo", metavar="OWNER/NAME",
+                    help="the repository to publish to (overrides the config)")
+    ap.add_argument("--public", dest="private", action="store_false",
+                    default=None,
+                    help="make the repository public (private by default)")
+    ap.add_argument("--private", dest="private", action="store_true",
+                    default=None, help="make the repository private (default)")
+    ap.add_argument("--dry-run-upload", action="store_true",
+                    help="run the pre-publication checks and report what would "
+                         "be sent, without sending it")
     ap.add_argument("--describe", metavar="MODEL",
                     help="print one model's serving needs as shell variables, "
                          "for a launcher to read")
@@ -82,6 +95,22 @@ def main() -> None:
         close = getattr(backend, "close", None)
         if callable(close):
             close()
+
+    if args.upload or args.dry_run_upload:
+        from .hub import describe as describe_upload
+        from .hub import target_from_config, upload_results
+
+        target = target_from_config(
+            cfg.hub,
+            {"repo_id": args.hub_repo, "private": args.private},
+        )
+        if target is None:
+            raise SystemExit(
+                "--upload needs a repository: set hub.repo_id in the config "
+                "or pass --hub-repo OWNER/NAME")
+        report = upload_results(
+            cfg.output_root, target, dry_run=args.dry_run_upload)
+        print(describe_upload(report, dry_run=args.dry_run_upload))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,10 @@ class EvalRunConfig(BaseModel):
     limit: Optional[int] = None
     resume: bool = True
 
+    # Where results may be published, if asked. Never published unless the
+    # run says so: an upload cannot be taken back.
+    hub: Dict[str, Any] = Field(default_factory=dict)
+
 
 def load_eval_config(path: str | Path) -> EvalRunConfig:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
