@@ -101,12 +101,95 @@ the utility functional form, and whether the preference was estimated causally
 
 The step being predicted never appears in its own prompt.
 
-### Evaluation — `src/cfp_eval/` · [docs/evaluation.md](docs/evaluation.md)
+### Evaluation — `src/cfp_eval/`
 
-One script for every model; hosted ones are called directly and local ones get
-a server started and torn down around them. Runs resume, so a job that hits its
-time limit is re-submitted rather than restarted. Conditions that differ only
-in their labels share a prompt set and are answered once.
+One script for every model. Whether it is called over an API or served locally
+on a GPU is read from its entry in `configs/eval/models.yaml`, so switching
+between them is changing a name.
+
+```bash
+bash   scripts/run_eval.sh --list                # models and conditions
+bash   scripts/run_eval.sh gpt-4o --limit 20     # a trial first
+bash   scripts/run_eval.sh gpt-4o                # hosted, in full
+sbatch scripts/run_eval.sh qwen3-8b              # local, on one GPU
+sbatch scripts/run_eval.sh qwen3-32b             # two GPUs, from its `tp`
+```
+
+Options:
+
+| | |
+|---|---|
+| `--limit N` | the first N records of each condition |
+| `--condition SUBSTRING` | only conditions whose name contains it; repeatable |
+| `--no-resume` | start over instead of continuing |
+| `--config PATH` | a different model registry |
+| `--output PATH` | a different output root |
+
+Environment: `CFP_PYTHON` (interpreter), `CFP_MODULES` (modules to load before
+serving), `CFP_GPUS` (defaults to the model's `tp`). The `#SBATCH` lines in the
+script are defaults for one cluster; override them on the command line rather
+than editing the file:
+
+```bash
+sbatch --partition=gpu --account=myacct --time=16:00:00 \
+       scripts/run_eval.sh llama-3.3-70b-instruct
+```
+
+**Registering a model.** Add an entry to `configs/eval/models.yaml` and nothing
+else. Hosted:
+
+```yaml
+my-model:
+  kind: openai_compatible        # or openai / anthropic
+  model: provider/model-name
+  base_url: https://api.provider.com/v1   # omit for openai and anthropic
+  api_key_env: MY_PROVIDER_KEY   # read from .env; no key is written here
+  concurrency: 8
+```
+
+Served locally:
+
+```yaml
+my-local-model:
+  kind: sglang_served
+  model: org/Model-Name          # a HuggingFace id or a local path
+  concurrency: 16
+  serve: {tp: 2, context_length: 32768, mem_fraction: 0.85}
+```
+
+`tp` is the tensor-parallel size and must match the GPUs the job gets; the
+script checks this and refuses rather than letting the server fail half a
+minute in. `kind: sglang_served` means the script starts a server, waits for
+it, runs, and shuts it down — including when the job is cancelled, so a server
+never outlives the run holding a GPU.
+
+Give a reasoning model room: it spends the budget on its working before the
+answer, which is about sixty tokens. At `max_tokens: 512` every Qwen3 response
+was still inside `<think>` when it was cut off and none of twenty parsed. The
+default is 4096, and parsing strips reasoning blocks — including any JSON the
+model wrote while thinking aloud.
+
+**What a run writes.**
+
+```
+outputs/cfp_eval/<condition>/<model>/samples_cfp.jsonl   the raw responses
+outputs/cfp_eval/<condition>/<model>/run_meta.json       how they were made
+```
+
+This is the layout the analysis stage reads, so nothing sits between them.
+Runs resume by default: after a job hits its time limit or a key runs out of
+credit, re-submitting asks only for what is missing. Conditions that differ
+only in their labels carry identical prompts and are answered once, then
+reused — seven inferences saved per model out of the fifteen in `cfp_main`.
+
+**Which conditions.** The three defaults are the ones worth having first:
+`hist-full` for the score with the whole conversation, `hist-market_only` for
+the floor with none of it, and `hist-wrong_user` for the same quantity of
+history belonging to someone else. A model scoring on the third as well as the
+first was not reading the history.
+
+[docs/evaluation.md](docs/evaluation.md) has the rest: what a cluster needs,
+why vLLM does not run on this one, and how to set a machine up.
 
 ### Analysis — `src/conv_finre_plus/analysis/`
 
