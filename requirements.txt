@@ -1,12 +1,21 @@
-pydantic>=2.7
+# Runtime dependencies. Versions are floors, not pins: the point is what the
+# code needs, not a snapshot of one machine.
+#
+# Serving open-weight models locally needs sglang as well, which pins its own
+# torch and transformers and is best installed on its own -- see
+# docs/evaluation.md.
+pandas>=2.0
+numpy>=1.24
+scipy>=1.10
+pydantic>=2.0
 PyYAML>=6.0
-python-dotenv>=1.0
-pandas>=2.2
 openpyxl>=3.1
-numpy>=1.26
-scipy>=1.13
-openai>=1.99.0
-anthropic>=0.49.0
-google-genai>=1.29.0
-transformers>=4.45
-torch>=2.2
+matplotlib>=3.7
+
+# Providers. Install the ones you evaluate against.
+openai>=1.40
+anthropic>=0.34
+google-genai>=1.0
+
+# Tests
+pytest>=8.0
