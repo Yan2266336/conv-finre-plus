@@ -48,11 +48,35 @@ conversations themselves are not part of a results upload.
 
 Everything is checked against `data/questionnaires/pseudonym_map.json` first,
 and a real name anywhere in it refuses the upload. A missing map refuses it
-too: unchecked is not the same as clean. Keep that map current -- it is written
-by each generation run, so a two-participant test run leaves it describing two
-people, and the check is then only as wide as that.
+too: unchecked is not the same as clean. Generation runs merge into that file
+rather than replacing it, so a two-participant trial adds two entries instead
+of leaving the check looking for two names out of forty-two. A relative path is
+read from the project root, so the map is found from whatever directory the run
+started in -- a check that quietly finds nothing is a check that passes
+everything.
 
-Set `HF_TOKEN` in `.env`, or run `huggingface-cli login`.
+**The token.** Put it in `.env` at the project root, beside the API keys:
+
+```
+HF_TOKEN=hf_xxxxxxxxxxxxxxxx
+```
+
+It needs **write** access (huggingface.co/settings/tokens -> New token ->
+Write). `.env` is gitignored.
+
+That file is located by searching upwards from wherever the process started, so
+it is read the same way from the project root, from a subdirectory, or from a
+batch job the scheduler starts elsewhere -- the token is written down once and
+found however the run is launched. A token cached by `huggingface-cli login` is
+deliberately not accepted: a scheduled job does not run as the person who
+logged in.
+
+To read a different variable instead, name it in the config:
+
+```yaml
+hub:
+  token_env: MY_HF_TOKEN     # still read from .env
+```
 
 ## Which conditions to run
 

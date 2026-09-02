@@ -75,15 +75,38 @@ def build_map(real_names: Iterable[str]) -> Dict[str, str]:
     }
 
 
-def write_map(mapping: Dict[str, Any], path: str) -> None:
-    """Save the mapping where the real names live, never beside the outputs.
+def _participant_index(user_id: str) -> tuple:
+    digits = user_id.rsplit("_", 1)[-1]
+    return (0, int(digits)) if digits.isdigit() else (1, user_id)
 
-    The whole point of the substitution is that outputs can be published; a key
-    sitting next to them would undo it.
+
+def write_map(mapping: Dict[str, Any], path: str) -> None:
+    """Merge this run's people into the register, where the real names live.
+
+    Never beside the outputs: the whole point of the substitution is that
+    outputs can be published, and a key sitting next to them would undo it.
+
+    Merged rather than replaced, because the register is what the publication
+    check reads to refuse anything naming a participant, and it is written by
+    every run -- including a two-person trial. Replacing it would leave the
+    check looking for two names out of forty-two and reporting a pass, which is
+    worse than no check at all.
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(mapping, indent=2, ensure_ascii=False))
+    known: Dict[str, Any] = {}
+    if target.is_file():
+        try:
+            known = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"{target} is not readable JSON ({error}); refusing to "
+                "overwrite it, because doing so would drop the names it holds "
+                "without anyone noticing"
+            ) from error
+    known.update(mapping)
+    ordered = {k: known[k] for k in sorted(known, key=_participant_index)}
+    target.write_text(json.dumps(ordered, indent=2, ensure_ascii=False))
 
 
 def contains_any_name(text: str, names: Iterable[str]) -> Optional[str]:

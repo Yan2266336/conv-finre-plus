@@ -45,20 +45,43 @@ class UploadReport:
 
 
 def resolve_token(target: HubTarget) -> str:
+    """The token for this upload, which has to be written down in .env.
+
+    The file is read here rather than left to the caller, so the token is found
+    the same way whether the run came from a shell in the project root, from a
+    subdirectory, or from a batch scheduler. A token cached by
+    `huggingface-cli login` is deliberately not accepted: a scheduled job does
+    not run as the person who logged in, and an upload that works interactively
+    and fails overnight is worse than one that never worked.
+    """
+    from multi_llm_finre.env import find_dotenv, load_dotenv_file, project_root
+
+    load_dotenv_file()
     names = (target.token_env,) if target.token_env else _TOKEN_VARS
     for name in names:
         if name and os.environ.get(name):
             return os.environ[name]
-    tried = ", ".join(n for n in names if n)
+    wanted = next(n for n in names if n)
+    where = find_dotenv() or (project_root() / ".env")
     raise ValueError(
-        f"no Hugging Face token: set one of {tried} (in .env), or run "
-        "`huggingface-cli login`"
+        f"no Hugging Face token. Add a line to {where}\n"
+        f"    {wanted}=hf_xxxxxxxxxxxxxxxx\n"
+        "using a token with write access (huggingface.co/settings/tokens). "
+        "The file is gitignored."
     )
 
 
 def real_names(path: str | Path) -> List[str]:
-    """The names the pseudonyms stand for, if the map is on this machine."""
+    """The names the pseudonyms stand for, if the map is on this machine.
+
+    A relative path is read from the project root, not the working directory: a
+    check that quietly finds no map is a check that passes everything.
+    """
+    from multi_llm_finre.env import project_root
+
     file = Path(path)
+    if not file.is_absolute():
+        file = project_root() / file
     if not file.exists():
         return []
     mapping = json.loads(file.read_text(encoding="utf-8"))

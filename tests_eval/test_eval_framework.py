@@ -361,10 +361,77 @@ def test_only_results_files_are_collected(tmp_path):
     assert names == {"samples_cfp.jsonl", "run_meta.json"}
 
 
-def test_a_missing_token_says_where_to_put_one(monkeypatch):
+def _forget_tokens(monkeypatch):
+    """Unset every token variable, and have pytest restore them afterwards."""
+    for var in ("HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.setenv(var, "placeholder")
+        monkeypatch.delenv(var)
+
+
+def _project(tmp_path, contents=""):
+    root = tmp_path / "proj"
+    (root / "outputs").mkdir(parents=True)
+    (root / ".env").write_text(contents, encoding="utf-8")
+    return root
+
+
+def test_the_token_is_read_from_dotenv(tmp_path, monkeypatch):
     from cfp_eval.hub import HubTarget, resolve_token
 
-    for var in ("HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
-        monkeypatch.delenv(var, raising=False)
-    with pytest.raises(ValueError, match="huggingface-cli login"):
+    _forget_tokens(monkeypatch)
+    root = _project(tmp_path, "HF_TOKEN=hf_written_in_dotenv\n")
+    monkeypatch.chdir(root / "outputs")
+    assert resolve_token(HubTarget(repo_id="me/x")) == "hf_written_in_dotenv"
+
+
+def test_the_token_is_found_however_the_run_was_started(tmp_path, monkeypatch):
+    """A job that starts in a subdirectory reads the same .env as one at the root."""
+    from cfp_eval.hub import HubTarget, resolve_token
+
+    _forget_tokens(monkeypatch)
+    root = _project(tmp_path, "HF_TOKEN=hf_written_in_dotenv\n")
+    deep = root / "outputs" / "cfp_eval" / "cond" / "model"
+    deep.mkdir(parents=True)
+    monkeypatch.chdir(deep)
+    assert resolve_token(HubTarget(repo_id="me/x")) == "hf_written_in_dotenv"
+
+
+def test_a_named_token_variable_is_read_from_dotenv_too(tmp_path, monkeypatch):
+    from cfp_eval.hub import HubTarget, resolve_token
+
+    _forget_tokens(monkeypatch)
+    monkeypatch.setenv("MY_HF_TOKEN", "placeholder")
+    monkeypatch.delenv("MY_HF_TOKEN")
+    root = _project(tmp_path, "MY_HF_TOKEN=hf_named\n")
+    monkeypatch.chdir(root / "outputs")
+    target = HubTarget(repo_id="me/x", token_env="MY_HF_TOKEN")
+    assert resolve_token(target) == "hf_named"
+
+
+def test_a_missing_token_says_to_put_one_in_dotenv(tmp_path, monkeypatch):
+    from cfp_eval.hub import HubTarget, resolve_token
+
+    _forget_tokens(monkeypatch)
+    root = _project(tmp_path, "# no token here\n")
+    monkeypatch.chdir(root / "outputs")
+    with pytest.raises(ValueError) as caught:
         resolve_token(HubTarget(repo_id="me/x"))
+    message = str(caught.value)
+    assert "HF_TOKEN" in message
+    # The token has to be in .env: a cached CLI login is not a substitute,
+    # because a scheduled job does not run as the person who logged in.
+    assert str(root / ".env") in message
+    assert "huggingface-cli" not in message
+
+
+def test_a_relative_pseudonym_map_is_found_from_a_subdirectory(tmp_path, monkeypatch):
+    """The safety check must not silently miss its map because of the cwd."""
+    from cfp_eval.hub import real_names
+
+    root = _project(tmp_path, "HF_TOKEN=x\n")
+    (root / "data").mkdir()
+    (root / "data" / "map.json").write_text(
+        json.dumps({"User_0": {"real": "A Real Person", "pseudonym": "Ann"}}),
+        encoding="utf-8")
+    monkeypatch.chdir(root / "outputs")
+    assert real_names("data/map.json") == ["A Real Person"]

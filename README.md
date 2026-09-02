@@ -196,8 +196,21 @@ happen to be in the tree.
 Before anything leaves the machine, the files are checked against the pseudonym
 map for the participants' real names, and a match refuses the upload. So does a
 missing map: without it there is no way to know, and no way to know is not a
-pass. The token comes from `HF_TOKEN` in `.env` or from `huggingface-cli
-login`.
+pass.
+
+The token is read from `HF_TOKEN` in `.env` and nowhere else — the same file as
+the API keys, gitignored, one place to look:
+
+```
+HF_TOKEN=hf_xxxxxxxxxxxxxxxx          # needs write access
+```
+
+`.env` is found by searching upwards from wherever the run started, so a shell
+in the project root, a shell three directories down, and an `sbatch` job that
+lands somewhere else all read the same file. A token cached by `huggingface-cli
+login` is not used: a scheduled job does not run as the person who logged in,
+and an upload that works by hand and fails overnight is worse than one that
+never worked.
 
 **What a run writes.**
 

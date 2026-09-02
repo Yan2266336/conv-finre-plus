@@ -46,12 +46,15 @@ class EvalRunConfig(BaseModel):
 
 
 def load_eval_config(path: str | Path) -> EvalRunConfig:
+    """Read a run config, with the project's .env already in the environment.
+
+    Keys and tokens live in .env and nowhere else, so a config file carries the
+    name of a variable and can be committed. The file is located by searching
+    upwards from the run rather than assumed to be in the working directory,
+    which is what lets the same config work from a shell and from sbatch.
+    """
+    from multi_llm_finre.env import load_dotenv_file
+
+    load_dotenv_file()
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    env = Path(".env")
-    if env.exists():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, _, val = line.partition("=")
-                os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
     return EvalRunConfig(**_resolve(raw))

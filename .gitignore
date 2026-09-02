@@ -3,6 +3,12 @@
 .env.local
 *.key
 
+# Participants — never commit. Real names and questionnaire responses live
+# here, along with the pseudonym map that undoes the substitution. Untracked
+# was not enough: one `git add -A` would have published forty-two people.
+data/
+proposal/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -36,7 +36,8 @@
 #                            (repeatable; overrides the config's list)
 #    --no-resume             start over instead of continuing a partial run
 #    --upload                publish the results to the Hugging Face Hub after
-#                            the run; local files are kept either way
+#                            the run; local files are kept either way. Needs
+#                            HF_TOKEN (a write token) in .env
 #    --dry-run-upload        run the publication checks, send nothing
 #    --hub-repo OWNER/NAME   the repository to publish to
 #    --public / --private    repository visibility (private by default)
@@ -111,7 +112,7 @@
 #      kind: openai_compatible        # or openai / anthropic
 #      model: provider/model-name
 #      base_url: https://api.provider.com/v1
-#      api_key_env: MY_PROVIDER_KEY   # read from .env
+#      api_key_env: MY_PROVIDER_KEY   # the variable's name; value in .env
 #      concurrency: 8
 #
 #  A local one:
