@@ -19,8 +19,14 @@
 #    sbatch scripts/run_eval.sh qwen3-8b             # a local model, on a GPU
 #
 #  Hosted models run anywhere, including the login node. Local models need a
-#  GPU, so submit them with sbatch; the script asks for the right number of
-#  GPUs itself from the model's `tp`.
+#  GPU, so submit them with sbatch AND ask for the GPUs -- the job's header
+#  requests none, because how many depends on the model:
+#
+#    sbatch --gres=gpu:h100:2 scripts/run_eval.sh qwen3.8-27b
+#
+#  The number is the model's `tp` in configs/eval/models.yaml. The script
+#  checks what the job was actually given and refuses up front rather than
+#  letting the server fail half a minute in.
 #
 # ----------------------------------------------------------------------------
 #  USAGE
@@ -49,6 +55,8 @@
 #    CFP_MODULES="CUDA/12.8.0 GCC/13.3.0"
 #                             modules to load before serving a local model
 #    CFP_GPUS=2               GPUs to ask for; defaults to the model's `tp`
+#    CFP_READY_MINUTES=90     how long to wait for the server to come up; the
+#                             first run of a model downloads its weights first
 #
 #  Put anything this machine always needs in scripts/site.sh -- see
 #  scripts/site.sh.example. That file is gitignored, so each machine keeps its
@@ -273,17 +281,29 @@ SERVER_PID=$!
 # goes with it. A server left running holds a GPU until the job's time limit.
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT INT TERM
 
-echo "  waiting for the server (first run downloads the weights)..."
-for _ in $(seq 1 180); do
-  curl -sf "$SGLANG_ENDPOINT/models" >/dev/null 2>&1 && break
+# The first run of a model downloads its weights before it loads them, and a
+# 27B is an hour of that on a slow day. The old thirty-minute ceiling gave up
+# partway through the download and threw the allocation away, so the budget is
+# generous and the loop leans on the death check instead: a server that fails
+# is noticed in ten seconds, and only a working one is waited for.
+READY_MINUTES="${CFP_READY_MINUTES:-90}"
+echo "  waiting for the server, up to ${READY_MINUTES} min"
+echo "    (a model being downloaded for the first time spends most of it there;"
+echo "     $SERVER_LOG shows the progress)"
+DEADLINE=$(( SECONDS + READY_MINUTES * 60 ))
+while ! curl -sf "$SGLANG_ENDPOINT/models" >/dev/null 2>&1; do
   kill -0 $SERVER_PID 2>/dev/null || {
     echo "ERROR: the server died while starting. Its log ends:" >&2
     tail -30 "$SERVER_LOG" >&2
     exit 1; }
+  if (( SECONDS > DEADLINE )); then
+    echo "ERROR: the server was still not ready after ${READY_MINUTES} min." >&2
+    echo "       If it was downloading, raise CFP_READY_MINUTES or fetch the" >&2
+    echo "       weights first; see $SERVER_LOG." >&2
+    exit 1
+  fi
   sleep 10
 done
-curl -sf "$SGLANG_ENDPOINT/models" >/dev/null || {
-  echo "ERROR: the server never became ready; see $SERVER_LOG" >&2; exit 1; }
-echo "  server is up"
+echo "  server is up after $(( SECONDS / 60 )) min"
 
 "$PY" -m cfp_eval.cli --config "$CONFIG" --model "$MODEL" "${EXTRA[@]:-}"
