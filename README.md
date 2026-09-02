@@ -53,6 +53,8 @@ sbatch scripts/run_eval.sh qwen3-8b
 `bash scripts/run_eval.sh --help` prints the full usage.
 **[docs/evaluation.md](docs/evaluation.md)** covers adding a model, choosing
 conditions, and what a cluster needs.
+**[docs/datasets.md](docs/datasets.md)** says what each evaluation set measures
+and which one is the main experiment.
 
 ## The four stages
 
@@ -254,7 +256,8 @@ configs/               one directory per stage
 scripts/run_eval.sh    evaluate a model, hosted or local
 scripts/progress.sh    watch a generation run
 docs/evaluation.md     the evaluation guide
-tests/  tests_eval/    639 tests
+docs/datasets.md       what each evaluation set measures
+tests/  tests_eval/    661 tests
 ```
 
 ## Setting up
