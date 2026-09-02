@@ -16,47 +16,67 @@ supporting or superseded; if you are running one model on one thing, run that.
 | `history_ablation` | single-agent, legacy | 10 × 23 = 230 | All eight history modes on the ten-participant conversations from the original notebook. Superseded by `cfp_main`, which does the same sweep over 42 participants. |
 | `legacy_parity` | single-agent, legacy | 10 × 23 = 230 | Reproduces `evaluation/conv_finre_eval_10users.jsonl` exactly, as a check that the rewritten pipeline did not change the data. Not for reporting. |
 
-## The conditions inside `cfp_main`
+## The fifteen files in `cfp_main`
 
-A condition's file name is its full setting, e.g.
-`hist-full__src-human__arch-multi_agent__pref-informed_prior__sign-free__util-primary__regime-base__cf-none.jsonl`.
-Two axes matter, and they cost very differently.
+Every name is `hist-X__src-human__arch-multi_agent__pref-P__sign-S__util-U__regime-base__cf-none.jsonl`.
+Only `X`, `P`, `S`, `U` ever change, and the table drops the rest.
 
-### History — what the model is shown. Different prompts, so each is a real run.
+### Eight history conditions — different prompts, so each is a separate run
 
-The onboarding exchange is the participant's own in every mode that has one;
-only the decision rounds vary.
+All eight are `pref-informed_prior__sign-free__util-primary`. The onboarding
+exchange is the participant's own wherever there is one; only the completed
+decision rounds vary.
 
-| `hist-` | One line | Reads as |
+| `hist-` | What the prompt contains | The experiment |
 |---|---|---|
-| **`full`** | The whole conversation: onboarding plus every completed round of investor and panel. | The baseline every other condition is compared against. |
-| **`market_only`** | No conversation at all — the market snapshot and the instruction, nothing else. | The floor. Whatever a model scores here it gets from the market alone, knowing nothing about the person. |
-| **`wrong_user`** | The participant's own onboarding, then another participant's decision rounds (a deterministic rotation that can never return the target). | The control that matters. A model scoring as well here as on `full` was not reading the history — it was reading *a* history. |
-| `onboarding_only` | Only the opening profile exchange: goals, constraints, stated risk attitude. No decision rounds. | What self-report alone is worth, before any behaviour is observed. |
-| `recent_3`, `recent_5` | Onboarding plus the last 3 or 5 completed rounds. | How much history is actually enough — where the curve to `full` flattens. |
-| `shuffled` | Every round from `full`, in a scrambled order. | Whether the model uses the *sequence* or just the bag of rounds. Same content, no chronology. |
-| `contradictory` | Only the three rounds where the participant's own choice sat lowest in their fitted utility ranking — their most self-inconsistent decisions. | Behaviour against the model's own account of the person. Selection, not injection: every message is a real recorded utterance. |
+| **`full`** | Onboarding plus every completed round of investor and panel. | **The baseline.** Every other number in the benchmark is read against this one. |
+| **`market_only`** | Nothing but the market snapshot and the ranking instruction. | The floor. Whatever a model scores here it got from the market alone, knowing nothing about the person — the score that personalization has to beat. |
+| **`wrong_user`** | The participant's own onboarding, then a *different* participant's rounds (a deterministic rotation that can never return the target). | The control that decides the paper. Same quantity of history, none of it this person's: a model scoring as well here as on `full` was reading *a* history, not *theirs*. |
+| `onboarding_only` | The opening profile exchange only — goals, constraints, stated risk attitude. No rounds. | What self-report alone is worth, before any behaviour has been observed. |
+| `recent_3` | Onboarding plus the last 3 completed rounds. | How much history is enough. Against `recent_5` and `full`, where the curve flattens. |
+| `recent_5` | Onboarding plus the last 5. | The same question, one point further along. |
+| `shuffled` | Every round from `full`, in a scrambled order. | Whether the model uses the *sequence* or just the bag of rounds. Identical content, no chronology. |
+| `contradictory` | Only the three rounds where the participant's own pick sat lowest in their fitted utility ranking. | Their most self-inconsistent decisions, and whether a model follows the person or the model of the person. Selection, not injection — every message is a real recorded utterance. |
 
-### Labels — how the answer is scored. Prompts are byte-identical, so these are free.
+### Seven more `hist-full` files — identical prompts, different labels, no extra inference
 
-Eight `hist-full` files differ only here, share one set of prompts, and are
-scored from a single run. Running the three history conditions above therefore
-costs 3 × 966 inferences, not 10 × 966.
+These re-score the same answers. They cost nothing to run and exist to show
+that the headline result is not an artefact of one labelling choice.
 
-| Axis | Values | One line |
-|---|---|---|
-| `pref-` | `informed_prior` | Fitted from the choices made before this step, shrunk toward a prior taken from the *other* participants' fitted behaviour. The default, and the only causal one with a usable early-step estimate. |
-| | `prefix_only` | The same fit with no prior at all — strictly what this person's own past choices support. |
-| | `oracle` | Fitted on the whole trajectory, including steps after this one. Not causal; an upper bound on what any estimate could recover. |
-| | `questionnaire_only` | No choices at all, only the self-reported prior. The floor for preference estimation. |
-| `sign-` | `free`, `constrained` | Whether the fitted risk aversions may go negative. `constrained` (0, 20) forces risk-averse; `free` (−20, 20) lets the data say otherwise. |
-| `util-` | `primary` | Utility is `gain − λ·variance − γ·max-drawdown`, on cross-sectionally z-scored features. |
-| | `vol`, `cvar_semivar` | The same shape with volatility, or with semivariance and worst-day loss, standing in for the risk terms — a robustness check on the functional form. |
-| | `questionnaire_ordinal` | No inverse optimization anywhere: the questionnaire risk score blends return against risk directly. The baseline that asks whether fitting was worth it. |
+| The file, where it differs from the baseline | The experiment |
+|---|---|
+| `pref-prefix_only` | Preferences fitted only on this person's own earlier choices, no population prior. Strictly causal, and noisy at early steps — the honest lower bound. |
+| `pref-oracle` | Fitted on the whole trajectory, later steps included. Not causal; the ceiling on what any estimate of this person could recover. |
+| `pref-questionnaire_only` | No choices used at all, only the self-reported prior. The floor for preference estimation, and the direct test of whether the questionnaire says what the trades say. |
+| `sign-constrained` | Risk aversions confined to (0, 20) instead of (−20, 20) — risk-seeking made unrepresentable. Whether forcing everyone to be risk-averse changes who the labels say they are. |
+| `util-vol` | Volatility in place of variance in the utility. A robustness check on the risk term. |
+| `util-cvar_semivar` | Semivariance and worst-day loss in place of variance and max drawdown. Downside risk instead of symmetric risk. |
+| `util-questionnaire_ordinal` | No inverse optimization anywhere: the questionnaire risk score blends return against risk directly. The baseline that asks whether the fitting earned its place. |
 
 `regime-base` and `cf-none` are the unused settings of two axes the builder
-supports (market regime, counterfactual preference shifts). Nothing built so
+supports — market regime and counterfactual preference shifts. Nothing built so
 far varies them.
+
+### Which of the fifteen actually get run
+
+`configs/eval/models.yaml` selects ten of them and pays for three:
+
+```
+966 inferences  hist-full          -> scores all 8 hist-full files
+966 inferences  hist-market_only
+966 inferences  hist-wrong_user
+```
+
+`recent_3`, `recent_5`, `shuffled`, `onboarding_only` and `contradictory` are
+not in the default list; add them with `--condition` when you want the
+history-quantity and history-relevance curves rather than the headline.
+
+One wrinkle worth knowing: inside the eight-file group the model is actually
+called for the alphabetically first name, `pref-informed_prior__sign-constrained`,
+and the other seven are then written out from its answers. All eight end up with
+their own `samples_cfp.jsonl`, the reported `sign-free__util-primary` included,
+and the prompts really are byte-identical — but if a run dies partway, the
+condition with real answers in it is the one you did not ask for.
 
 ## What a record carries
 
