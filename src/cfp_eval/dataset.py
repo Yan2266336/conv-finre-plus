@@ -59,9 +59,20 @@ def find_conditions(
     is a few named conditions rather than all of them.
     """
     files = sorted(Path(root).rglob("*.jsonl"))
-    if not patterns:
-        return files
-    return [f for f in files if any(p in f.name for p in patterns)]
+    if patterns:
+        files = [f for f in files if any(p in f.name for p in patterns)]
+    # `main.jsonl` is a short name for the baseline condition, so a directory
+    # holds two names for one file. Keeping both would run those prompts twice
+    # and file the answers under two conditions; the link resolves to the
+    # condition's own name, which is what the output directory should be called.
+    chosen: Dict[Path, Path] = {}
+    for path in files:
+        target = path.resolve()
+        if path.is_symlink():
+            chosen.setdefault(target, target)
+        else:
+            chosen[target] = path
+    return sorted(chosen.values())
 
 
 def answered_ids(path: str | Path) -> set:

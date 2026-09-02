@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..common.config import DatasetRunConfig
 from ..common.market import build_tape_from_raw_json
@@ -18,7 +18,7 @@ from ..common.questionnaire import encode_risk_features, load_questionnaire
 from ..common.schemas import Conversation
 from ..generation.adapters import from_legacy_user_conversation
 from .builder import DatasetInputs, build_condition_records, write_jsonl
-from .conditions import expand
+from .conditions import expand, primary_condition
 from .leakage import check_records
 
 
@@ -112,6 +112,29 @@ def load_inputs(cfg: DatasetRunConfig) -> DatasetInputs:
     )
 
 
+
+def _link_main(root: Path, condition, written) -> Optional[str]:
+    """Point `main.jsonl` at the baseline condition, replacing any older link.
+
+    A condition file is named by all eight of its axes, so a directory of them
+    is fifteen names differing in one field each -- unreadable by eye, and the
+    question "which one is the experiment" has to be answerable without a
+    document. A link rather than a copy, so a rebuild cannot leave the short
+    name holding last week's data, and so the condition keeps the one name the
+    configs and the output directories are keyed on.
+    """
+    link = root / "main.jsonl"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    if condition is None:
+        return None
+    filename = f"{condition.slug()}.jsonl"
+    if filename not in written:
+        return None
+    link.symlink_to(filename)
+    return filename
+
+
 class DatasetRunner:
     def __init__(self, cfg: DatasetRunConfig) -> None:
         self.cfg = cfg
@@ -153,10 +176,15 @@ class DatasetRunner:
                 "valid": True,
             })
 
+        written = {e["file"] for e in entries if e["file"]}
+        main_file = _link_main(root, primary_condition(cfg.conditions), written)
+
         manifest = {
             "run_name": cfg.run_name,
             "tape_id": inputs.tape.tape_id,
             "n_users": len(inputs.conversations),
+            # The baseline under a name a person can pick out of the directory.
+            "main_file": main_file,
             "conditions": entries,
         }
         (root / "dataset_manifest.json").write_text(

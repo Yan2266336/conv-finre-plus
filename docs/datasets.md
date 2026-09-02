@@ -3,9 +3,12 @@
 ## The main benchmark is one file
 
 ```
-outputs/cfp_datasets/cfp_main/
-  hist-full__src-human__arch-multi_agent__pref-informed_prior__sign-free__util-primary__regime-base__cf-none.jsonl
+outputs/cfp_datasets/cfp_main/main.jsonl
+  -> hist-full__src-human__arch-multi_agent__pref-informed_prior__sign-free__util-primary__regime-base__cf-none.jsonl
 ```
+
+`main.jsonl` is a link to it, written by the build. Read either name; they are
+one file.
 
 966 records: 42 participants × 23 decision points, built from the multi-agent
 conversations, the whole history in the prompt, preferences fitted from the
@@ -16,8 +19,8 @@ participants, one thing changed each. The other three directories under
 `outputs/cfp_datasets/` are the single-agent arm and two superseded
 ten-participant sets. None of them is the benchmark.
 
-A file name is its full setting, all eight axes of it, which reads badly and is
-worth knowing how to skim: `hist-` is what the model was shown, `pref-`/`sign-`
+Every other file name is its full setting, all eight axes of it, which reads
+badly and is worth knowing how to skim: `hist-` is what the model was shown, `pref-`/`sign-`
 /`util-` are how its answer is scored, and the baseline value of every axis is
 the one in the file above.
 
@@ -123,7 +126,11 @@ bash scripts/run_eval.sh gpt-4o --condition hist-shuffled__src-human__arch-multi
 ```
 
 `--condition` takes a substring of the **file name**, is repeatable, and
-replaces the config's list. It cannot name a directory: to run a different
+replaces the config's list. `--condition main` means every dataset's baseline
+-- three of them -- because each built directory has its own `main.jsonl`; name
+`arch-multi_agent` as well to mean only this one. A `main.jsonl` never becomes
+a condition of its own: it resolves to the file it points at, so the results go
+to the directory named after the condition either way. It cannot name a directory: to run a different
 dataset, copy the config, change `dataset_root`, and pass it with `--config`.
 See [evaluation.md](evaluation.md) for the rest.
 

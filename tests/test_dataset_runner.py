@@ -140,3 +140,49 @@ def test_unknown_prior_source_is_rejected(cfg):
     variant.prior_source = "astrology"
     with pytest.raises(ValueError, match="unknown prior_source"):
         load_inputs(variant)
+
+
+def test_no_main_link_without_a_declared_baseline(manifest, cfg):
+    """history_ablation sweeps history and declares no baseline, so nothing
+    in it can honestly be called the main file."""
+    from pathlib import Path
+
+    root = Path(cfg.output_dir) / cfg.run_name
+    assert not (root / "main.jsonl").exists()
+    assert manifest.get("main_file") is None
+
+
+def test_the_baseline_condition_gets_a_short_name(tmp_path):
+    """Fifteen file names differing in one field each is not something to read
+    by eye, so the one everything is compared against is also `main.jsonl`."""
+    from pathlib import Path
+
+    from conv_finre_plus.common.config import load_dataset_config
+
+    cfg = load_dataset_config("configs/datasets/legacy_parity.yaml")
+    cfg.output_dir = str(tmp_path)
+    result = DatasetRunner(cfg).run()
+
+    root = Path(cfg.output_dir) / cfg.run_name
+    link = root / "main.jsonl"
+    assert link.is_symlink(), "main.jsonl should be a link, not a second copy"
+    assert link.resolve() == (root / result["main_file"]).resolve()
+    assert result["main_file"].startswith("hist-full__")
+    assert link.read_text(encoding="utf-8") == (
+        root / result["main_file"]).read_text(encoding="utf-8")
+
+
+def test_rebuilding_repoints_a_stale_short_name(tmp_path):
+    from pathlib import Path
+
+    from conv_finre_plus.common.config import load_dataset_config
+
+    cfg = load_dataset_config("configs/datasets/legacy_parity.yaml")
+    cfg.output_dir = str(tmp_path)
+    DatasetRunner(cfg).run()
+    root = Path(cfg.output_dir) / cfg.run_name
+    (root / "main.jsonl").unlink()
+    (root / "main.jsonl").symlink_to("gone.jsonl")
+
+    result = DatasetRunner(cfg).run()
+    assert (root / "main.jsonl").resolve() == (root / result["main_file"]).resolve()

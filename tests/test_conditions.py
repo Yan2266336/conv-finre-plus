@@ -130,3 +130,20 @@ def test_expand_refuses_an_explosive_config():
 def test_expand_rejects_a_malformed_spec():
     with pytest.raises(ValueError, match="needs 'sweep' or 'baseline'"):
         expand([{"nonsense": 1}])
+
+
+def test_the_primary_condition_is_the_first_declared_baseline():
+    from conv_finre_plus.datasets.conditions import primary_condition
+
+    specs = [
+        {"baseline": {"gen_arch": "single_agent"}},
+        {"sweep": "history", "base": {"gen_arch": "single_agent"}},
+    ]
+    assert primary_condition(specs).gen_arch == "single_agent"
+    assert primary_condition(specs).history == "full"
+
+
+def test_a_sweep_only_config_has_no_primary_condition():
+    from conv_finre_plus.datasets.conditions import primary_condition
+
+    assert primary_condition([{"sweep": "history", "base": {}}]) is None

@@ -435,3 +435,32 @@ def test_a_relative_pseudonym_map_is_found_from_a_subdirectory(tmp_path, monkeyp
         encoding="utf-8")
     monkeypatch.chdir(root / "outputs")
     assert real_names("data/map.json") == ["A Real Person"]
+
+
+def test_a_short_name_link_is_not_a_second_condition(tmp_path):
+    """`main.jsonl` points at a condition file; selecting both would run the
+    same prompts twice and file the answers under two names."""
+    from cfp_eval.dataset import find_conditions
+
+    root = tmp_path / "cfp_main"
+    root.mkdir()
+    real = root / "hist-full__src-human__arch-multi_agent.jsonl"
+    real.write_text(json.dumps(_record(1)) + "\n", encoding="utf-8")
+    (root / "main.jsonl").symlink_to(real.name)
+
+    found = find_conditions(root)
+    assert [p.name for p in found] == [real.name]
+
+
+def test_the_short_name_still_selects_its_condition(tmp_path):
+    """Asking for `main` must find the file, under its own condition name."""
+    from cfp_eval.dataset import find_conditions
+
+    root = tmp_path / "cfp_main"
+    root.mkdir()
+    real = root / "hist-full__src-human__arch-multi_agent.jsonl"
+    real.write_text(json.dumps(_record(1)) + "\n", encoding="utf-8")
+    (root / "main.jsonl").symlink_to(real.name)
+
+    found = find_conditions(root, ["main"])
+    assert [p.name for p in found] == [real.name]

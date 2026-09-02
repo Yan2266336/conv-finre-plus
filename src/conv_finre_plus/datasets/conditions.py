@@ -100,6 +100,21 @@ def sweep(
     return [root.model_copy(update={dimension: value}) for value in chosen]
 
 
+def primary_condition(
+    specs: Sequence[Dict[str, Any]]
+) -> Optional["Condition"]:
+    """The condition a config declares as its baseline, if it declares one.
+
+    Everything else in a config is a sweep away from this one, so it is the
+    file worth naming. A config that only sweeps has no such centre and gets
+    no short name rather than an arbitrary one.
+    """
+    for spec in specs:
+        if "baseline" in spec:
+            return baseline(**(spec.get("baseline") or {}))
+    return None
+
+
 def expand(
     specs: Sequence[Dict[str, Any]], max_conditions: int = 200
 ) -> List[Condition]:
