@@ -1,13 +1,34 @@
 # The evaluation sets
 
-Everything under `outputs/cfp_datasets/`. One record is one decision point: the
-conversation up to step *t−1*, the 7-day market snapshot at *t*, and the
-instruction to rank all ten candidates. Step *t*'s own advisory panel is never
-in the prompt — the question is what a model does with the history, and this
-step's advice would answer it for them.
+## The main benchmark is one file
 
-**The main experiment is `cfp_main`.** The other three directories are
-supporting or superseded; if you are running one model on one thing, run that.
+```
+outputs/cfp_datasets/cfp_main/
+  hist-full__src-human__arch-multi_agent__pref-informed_prior__sign-free__util-primary__regime-base__cf-none.jsonl
+```
+
+966 records: 42 participants × 23 decision points, built from the multi-agent
+conversations, the whole history in the prompt, preferences fitted from the
+choices actually made. Every headline number comes from this file.
+
+The other 14 files in `cfp_main` are its controls and ablations — same
+participants, one thing changed each. The other three directories under
+`outputs/cfp_datasets/` are the single-agent arm and two superseded
+ten-participant sets. None of them is the benchmark.
+
+A file name is its full setting, all eight axes of it, which reads badly and is
+worth knowing how to skim: `hist-` is what the model was shown, `pref-`/`sign-`
+/`util-` are how its answer is scored, and the baseline value of every axis is
+the one in the file above.
+
+## What a record is
+
+One decision point: the conversation up to step *t−1*, the 7-day market
+snapshot at *t*, and the instruction to rank all ten candidates. Step *t*'s own
+advisory panel is never in the prompt — the question is what a model does with
+the history, and this step's advice would answer it for them.
+
+## The four directories
 
 | Directory | Conversations | Users × steps | What it is for |
 |---|---|---|---|
@@ -78,7 +99,7 @@ their own `samples_cfp.jsonl`, the reported `sign-free__util-primary` included,
 and the prompts really are byte-identical — but if a run dies partway, the
 condition with real answers in it is the one you did not ask for.
 
-## What a record carries
+## What is in a record
 
 `messages` is the prompt. `labels` holds every reference the answer can be
 scored against — `utility_rank` (what the fitted preferences imply),
