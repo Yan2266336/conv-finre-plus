@@ -78,6 +78,29 @@ hub:
   token_env: MY_HF_TOKEN     # still read from .env
 ```
 
+## How the conversation reaches the model
+
+The datasets carry each decision point twice: as chat turns, and as one
+flattened string with every speaker named in the text. The flattened form is
+what is sent.
+
+```yaml
+prompt_form: prompt      # the default: one user turn, identical for every vendor
+prompt_form: messages    # chat turns instead
+```
+
+The turns label the panel's speaker `advisor`, which is how the author's
+original eval files read and how the transcript is meant to be understood --
+but no provider accepts that role. OpenAI answers `400 Invalid value:
+'advisor'`, and Anthropic takes only user and assistant. Under `messages` the
+role is mapped to `assistant` before anything is sent, and an unrecognised
+speaker raises rather than being guessed at.
+
+`prompt` is the default for a reason beyond compatibility: it is byte-identical
+whatever the vendor. Cross-provider scores are only comparable if the models
+were asked the same thing, and each vendor has its own rules about which roles
+may appear and in what order, so the chat form is not the same question twice.
+
 ## Which conditions to run
 
 The default three answer the question the benchmark exists for:

@@ -17,7 +17,9 @@ from typing import Any, Dict, List, Optional, Sequence
 from conv_finre_plus.analysis.loaders import parse_final_rank
 
 from .backends.base import Backend, GenerationParams
-from .dataset import EvalRecord, answered_ids, condition_name, read_condition
+from .dataset import (
+    EvalRecord, answered_ids, as_sent, condition_name, read_condition,
+)
 from .plan import PromptGroup, group_by_prompts
 
 
@@ -107,6 +109,7 @@ def run_condition(
     model_name: Optional[str] = None,
     resume: bool = True,
     progress_every: int = 5,
+    prompt_form: str = "prompt",
 ) -> RunReport:
     params = params or GenerationParams()
     records = read_condition(condition_path)
@@ -137,7 +140,8 @@ def run_condition(
     with out_path.open("a", encoding="utf-8") as handle:
         for start in range(0, len(todo), batch_size):
             chunk = todo[start:start + batch_size]
-            answers = backend.generate([r.messages for r in chunk], params)
+            answers = backend.generate(
+                [as_sent(r, prompt_form) for r in chunk], params)
             if len(answers) != len(chunk):
                 raise RuntimeError(
                     f"{backend.name} returned {len(answers)} answers for "
@@ -290,7 +294,9 @@ def run_grouped(
     """Run each distinct set of prompts once, then fan the answers out."""
     name = model_name or backend.model.replace("/", "__")
     reports: List[RunReport] = []
-    for group in group_by_prompts(condition_paths):
+    # Grouped by what would be sent, so the grouping cannot claim two
+    # conditions share answers under a form that was not the one used.
+    for group in group_by_prompts(condition_paths, kwargs.get("prompt_form", "prompt")):
         report = run_condition(
             backend, group.leader, output_root, model_name=name, **kwargs)
         _report_line(name, report)

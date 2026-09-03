@@ -40,6 +40,13 @@ class EvalRunConfig(BaseModel):
     limit: Optional[int] = None
     resume: bool = True
 
+    # How the conversation reaches the model. "prompt" sends it as one user
+    # turn, flattened with each speaker named -- byte-identical whatever the
+    # vendor, which is what makes cross-provider scores comparable. "messages"
+    # sends chat turns instead, with the transcript's `advisor` role mapped to
+    # `assistant`; no provider accepts `advisor` itself.
+    prompt_form: str = "prompt"
+
     # Where results may be published, if asked. Never published unless the
     # run says so: an upload cannot be taken back.
     hub: Dict[str, Any] = Field(default_factory=dict)

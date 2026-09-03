@@ -91,6 +91,7 @@ def main() -> None:
             batch_size=cfg.batch_size,
             limit=args.limit if args.limit is not None else cfg.limit,
             model_name=name, resume=not args.no_resume,
+            prompt_form=cfg.prompt_form,
         )
         close = getattr(backend, "close", None)
         if callable(close):

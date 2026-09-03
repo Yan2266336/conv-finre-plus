@@ -15,16 +15,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Sequence
 
-from .dataset import condition_name, read_condition
+from .dataset import as_sent, condition_name, read_condition
 
 
-def prompt_fingerprint(path: str | Path) -> str:
-    """A hash of every prompt in a condition, in order."""
+def prompt_fingerprint(path: str | Path, form: str = "prompt") -> str:
+    """A hash of what would actually be sent for a condition, in order.
+
+    Of what is sent, not of what the file holds: two conditions can carry the
+    same chat turns and different flattened prompts, and answers may only be
+    shared between conditions that would have been asked the same thing.
+    """
     digest = hashlib.sha256()
     for record in read_condition(path):
         digest.update(record.record_id.encode("utf-8"))
         digest.update(
-            json.dumps(record.messages, sort_keys=True, ensure_ascii=False)
+            json.dumps(as_sent(record, form), sort_keys=True, ensure_ascii=False)
             .encode("utf-8")
         )
     return digest.hexdigest()[:16]
@@ -46,10 +51,12 @@ class PromptGroup:
         return self.paths[1:]
 
 
-def group_by_prompts(paths: Sequence[str | Path]) -> List[PromptGroup]:
+def group_by_prompts(
+    paths: Sequence[str | Path], form: str = "prompt"
+) -> List[PromptGroup]:
     groups: Dict[str, List[Path]] = {}
     for path in paths:
-        groups.setdefault(prompt_fingerprint(path), []).append(Path(path))
+        groups.setdefault(prompt_fingerprint(path, form), []).append(Path(path))
     # Sorted names inside a group so which condition leads does not depend on
     # the order the files happened to be listed in.
     return [PromptGroup(f, sorted(p, key=lambda x: x.name))

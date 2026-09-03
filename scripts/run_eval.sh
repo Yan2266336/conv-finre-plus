@@ -169,7 +169,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Site settings, if this machine has any. Everything in it has a default.
+# Anything already set in the environment wins: `CFP_PYTHON=... sbatch ...` is
+# documented to work, and a site file that assigns unconditionally would
+# silently ignore it.
+_ENV_BEFORE_SITE=$(declare -p CFP_PYTHON CFP_MODULES CFP_GPUS CFP_PORT \
+                     CFP_READY_MINUTES 2>/dev/null || true)
 [[ -f scripts/site.sh ]] && source scripts/site.sh
+eval "$_ENV_BEFORE_SITE"
 
 # The interpreter: whatever was told to us, else the first candidate that can
 # actually import what the framework needs. A hardcoded path is correct on
@@ -220,7 +226,8 @@ echo "  job        : ${SLURM_JOB_ID:-interactive on $(hostname)}"
 echo "============================================================"
 
 if [[ "$CFP_NEEDS_SERVER" == "0" ]]; then
-  exec "$PY" -m cfp_eval.cli --config "$CONFIG" --model "$MODEL" "${EXTRA[@]:-}"
+  exec "$PY" -m cfp_eval.cli --config "$CONFIG" --model "$MODEL" \
+     ${EXTRA[@]+"${EXTRA[@]}"}
 fi
 
 # ---- from here on: a local model, which needs a GPU and a server ------------
@@ -306,4 +313,5 @@ while ! curl -sf "$SGLANG_ENDPOINT/models" >/dev/null 2>&1; do
 done
 echo "  server is up after $(( SECONDS / 60 )) min"
 
-"$PY" -m cfp_eval.cli --config "$CONFIG" --model "$MODEL" "${EXTRA[@]:-}"
+"$PY" -m cfp_eval.cli --config "$CONFIG" --model "$MODEL" \
+     ${EXTRA[@]+"${EXTRA[@]}"}

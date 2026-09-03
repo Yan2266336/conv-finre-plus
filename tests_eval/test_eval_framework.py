@@ -15,9 +15,11 @@ TICKERS = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
 
 
 def _record(i, labels=None):
+    # Real records carry both forms; `prompt` is the one sent by default.
     return {
         "id": f"User_0_step_{i}", "user_id": "User_0", "step": i, "date": "",
         "messages": [{"role": "user", "content": f"rank them at step {i}"}],
+        "prompt": f"[USER]\nrank them at step {i}",
         "labels": labels or {"utility_rank": TICKERS, "user_choice": "AMZN"},
         "meta": {"candidate_tickers": TICKERS, "condition": {"history": "full"}},
     }

@@ -257,7 +257,7 @@ scripts/run_eval.sh    evaluate a model, hosted or local
 scripts/progress.sh    watch a generation run
 docs/evaluation.md     the evaluation guide
 docs/datasets.md       what each evaluation set measures
-tests/  tests_eval/    668 tests
+tests/  tests_eval/    676 tests
 ```
 
 ## Setting up

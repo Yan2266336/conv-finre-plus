@@ -17,6 +17,9 @@ class EvalRecord:
     messages: List[Dict[str, str]]
     labels: Dict[str, Any]
     meta: Dict[str, Any]
+    # The same conversation flattened into one string, with each turn headed by
+    # who spoke. The datasets carry both; which one is sent is `prompt_form`.
+    prompt: str = ""
 
     @property
     def candidates(self) -> List[str]:
@@ -38,11 +41,40 @@ def read_condition(path: str | Path) -> List[EvalRecord]:
                     messages=list(raw["messages"]),
                     labels=dict(raw.get("labels", {})),
                     meta=dict(raw.get("meta", {})),
+                    prompt=str(raw.get("prompt", "")),
                 )
             )
     if not records:
         raise ValueError(f"{path} holds no records")
     return records
+
+
+PROMPT_FORMS = ("prompt", "messages")
+
+
+def as_sent(record: "EvalRecord", form: str = "prompt") -> List[Dict[str, str]]:
+    """The turns a provider is actually given for this record.
+
+    `prompt` is the default because it is byte-identical whatever the vendor:
+    the conversation flattened into one user turn, with each speaker named in
+    the text. Scores from different providers are only comparable if they were
+    asked the same thing, and the chat form is not the same thing twice -- the
+    transcript's roles are `advisor` and `user`, and every provider has its own
+    opinion about what may be sent and in what order.
+    """
+    from .backends.base import as_chat_turns
+
+    if form == "messages":
+        return as_chat_turns(record.messages)
+    if form != "prompt":
+        raise ValueError(f"unknown prompt_form {form!r}; expected one of {PROMPT_FORMS}")
+    text = record.prompt
+    if not text:
+        raise ValueError(
+            f"{record.record_id} has no flattened prompt; rebuild the dataset "
+            "or run with prompt_form: messages"
+        )
+    return [{"role": "user", "content": text}]
 
 
 def condition_name(path: str | Path) -> str:
