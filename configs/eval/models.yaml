@@ -93,7 +93,15 @@ models:
     kind: sglang_served
     model: Qwen/Qwen3.8-27B
     concurrency: 16
-    serve: {tp: 2, context_length: 32768, mem_fraction: 0.85}
+    # It reasons in the open before answering, and with thinking on it was cut
+    # off mid-sentence on 55% of the main condition -- the JSON never arrived.
+    # The task wants a ranking, not a visible derivation, so the thinking is
+    # turned off and the budget only has to cover the answer.
+    max_tokens: 2048
+    extra:
+      extra_body:
+        chat_template_kwargs: {enable_thinking: false}
+    serve: {tp: 2, context_length: 65536, mem_fraction: 0.85}
 
   llama-3.1-8b-instruct:
     kind: sglang_served

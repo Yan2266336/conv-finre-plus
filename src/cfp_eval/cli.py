@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .backends.base import GenerationParams
 from .backends.factory import build_backend
 from .config import load_eval_config
 from .dataset import find_conditions
@@ -80,14 +79,10 @@ def main() -> None:
         return
     print(describe(groups), flush=True)
 
-    params = GenerationParams(
-        temperature=cfg.temperature, top_p=cfg.top_p,
-        max_tokens=cfg.max_tokens, seed=cfg.seed,
-    )
     for name in wanted:
         backend = build_backend(cfg.models[name])
         run_grouped(
-            backend, paths, cfg.output_root, params=params,
+            backend, paths, cfg.output_root, params=cfg.params_for(name),
             batch_size=cfg.batch_size,
             limit=args.limit if args.limit is not None else cfg.limit,
             model_name=name, resume=not args.no_resume,

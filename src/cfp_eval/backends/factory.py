@@ -32,8 +32,16 @@ def serving_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     return serve
 
 
+# What a request asks for, not what a connection needs. These live beside a
+# model in the registry because the right value is a fact about the model --
+# a reasoning model needs thousands of tokens before it answers at all -- but
+# they describe the call, so a backend must never be constructed with them.
+REQUEST_KEYS = ("max_tokens", "temperature", "top_p", "seed", "extra")
+
+
 def build_backend(spec: Dict[str, Any]) -> Backend:
-    spec = {k: v for k, v in (spec or {}).items() if k != "serve"}
+    spec = {k: v for k, v in (spec or {}).items()
+            if k != "serve" and k not in REQUEST_KEYS}
     kind = spec.pop("kind", "echo")
     model = spec.pop("model", kind)
 

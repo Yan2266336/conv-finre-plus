@@ -101,6 +101,38 @@ whatever the vendor. Cross-provider scores are only comparable if the models
 were asked the same thing, and each vendor has its own rules about which roles
 may appear and in what order, so the chat form is not the same question twice.
 
+## Token budgets are per model
+
+`max_tokens` at the top of the config is the default; a model that needs more
+says so beside itself:
+
+```yaml
+models:
+  qwen3.8-27b:
+    kind: sglang_served
+    model: Qwen/Qwen3.8-27B
+    max_tokens: 2048         # overrides the run's default, for this model only
+    extra:                   # anything else the provider takes
+      extra_body:
+        chat_template_kwargs: {enable_thinking: false}
+```
+
+A reasoning model spends its budget on working before it answers, and the
+answer itself is about sixty tokens. When the budget runs out first the
+response is a truncated sentence, which scores as a failure rather than as an
+error -- the run completes, the file is full, and half of it is unusable. That
+is what a low `可解析排名 / parseable` figure means: not a model that ranks
+badly, a model that never got to the ranking.
+
+Two ways out, and the second is usually better. Raising `max_tokens` pays for
+reasoning nobody reads; the task asks for a ranking, not a derivation. Turning
+the thinking off through `extra` costs nothing and shortens the run several
+times over. `extra` goes to the provider verbatim, so it is also where a
+model's own switches live -- SGLang and vLLM take Qwen's through
+`chat_template_kwargs`.
+
+`temperature`, `top_p` and `seed` can be overridden the same way.
+
 ## Which conditions to run
 
 The default three answer the question the benchmark exists for:

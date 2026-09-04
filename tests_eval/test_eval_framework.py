@@ -466,3 +466,66 @@ def test_the_short_name_still_selects_its_condition(tmp_path):
 
     found = find_conditions(root, ["main"])
     assert [p.name for p in found] == [real.name]
+
+
+def test_a_model_may_set_its_own_token_budget(tmp_path):
+    """A reasoning model spends thousands of tokens working before it answers,
+    and one global budget cannot suit it and gpt-4o at once. Qwen3.8-27B left
+    55% of the main condition truncated mid-sentence at the shared 4096."""
+    from cfp_eval.config import load_eval_config
+
+    config = tmp_path / "models.yaml"
+    config.write_text(
+        "run_name: t\nmax_tokens: 4096\n"
+        "models:\n"
+        "  plain:\n    kind: echo\n    model: m\n"
+        "  thinker:\n    kind: echo\n    model: m\n    max_tokens: 16384\n",
+        encoding="utf-8")
+    cfg = load_eval_config(config)
+    assert cfg.params_for("plain").max_tokens == 4096
+    assert cfg.params_for("thinker").max_tokens == 16384
+
+
+def test_a_per_model_budget_does_not_leak_into_the_backend_spec(tmp_path):
+    """`max_tokens` describes the request, not the connection; a backend that
+    is handed it as a constructor argument fails on an unexpected keyword."""
+    from cfp_eval.config import load_eval_config
+    from cfp_eval.backends.factory import build_backend
+
+    config = tmp_path / "models.yaml"
+    config.write_text(
+        "run_name: t\nmodels:\n  thinker:\n    kind: echo\n    model: m\n"
+        "    max_tokens: 16384\n", encoding="utf-8")
+    cfg = load_eval_config(config)
+    backend = build_backend(cfg.models["thinker"])
+    assert backend.model == "m"
+
+
+def test_a_model_may_carry_request_extras(tmp_path):
+    """Turning a reasoning model's thinking off is a per-model request field,
+    not a decoding setting: SGLang takes it as chat_template_kwargs."""
+    from cfp_eval.config import load_eval_config
+
+    config = tmp_path / "models.yaml"
+    config.write_text(
+        "run_name: t\nmodels:\n"
+        "  thinker:\n    kind: echo\n    model: m\n"
+        "    extra:\n      extra_body:\n"
+        "        chat_template_kwargs: {enable_thinking: false}\n",
+        encoding="utf-8")
+    cfg = load_eval_config(config)
+    extra = cfg.params_for("thinker").extra
+    assert extra["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+    assert cfg.params_for("thinker").max_tokens == cfg.max_tokens
+
+
+def test_request_extras_do_not_reach_the_backend_constructor(tmp_path):
+    from cfp_eval.backends.factory import build_backend
+    from cfp_eval.config import load_eval_config
+
+    config = tmp_path / "models.yaml"
+    config.write_text(
+        "run_name: t\nmodels:\n  thinker:\n    kind: echo\n    model: m\n"
+        "    extra: {extra_body: {a: 1}}\n", encoding="utf-8")
+    cfg = load_eval_config(config)
+    assert build_backend(cfg.models["thinker"]).model == "m"

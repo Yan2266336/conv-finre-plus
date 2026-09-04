@@ -47,6 +47,27 @@ class EvalRunConfig(BaseModel):
     # `assistant`; no provider accepts `advisor` itself.
     prompt_form: str = "prompt"
 
+    def params_for(self, model: str) -> "GenerationParams":
+        """Decoding settings for one model: the run's, then its own overrides.
+
+        One shared budget cannot fit both a model that answers in sixty tokens
+        and one that reasons for three thousand first; the second silently
+        returns half a sentence and scores as a failure.
+        """
+        from .backends.base import GenerationParams
+
+        spec = self.models.get(model, {})
+        return GenerationParams(
+            temperature=spec.get("temperature", self.temperature),
+            top_p=spec.get("top_p", self.top_p),
+            max_tokens=int(spec.get("max_tokens", self.max_tokens)),
+            seed=int(spec.get("seed", self.seed)),
+            # Anything a provider takes that is not a decoding setting: which
+            # model may be asked to stop reasoning, and how, is a fact about
+            # that model rather than about the run.
+            extra=dict(spec.get("extra") or {}),
+        )
+
     # Where results may be published, if asked. Never published unless the
     # run says so: an upload cannot be taken back.
     hub: Dict[str, Any] = Field(default_factory=dict)
