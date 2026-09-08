@@ -30,6 +30,13 @@ class EvalRunConfig(BaseModel):
     conditions: List[str] = Field(default_factory=list)
     output_root: str = "outputs/cfp_eval"
 
+    # Where the conditions come from. Named repositories are downloaded once
+    # into `hub_cache` and read from there afterwards, so a run from the Hub
+    # and a run from a local build take the same path below this point.
+    # Leave empty to use `dataset_root` alone.
+    hub_datasets: List[str] = Field(default_factory=list)
+    hub_cache: str = ".cache/cfp_datasets"
+
     models: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
 
     temperature: Optional[float] = 0.0

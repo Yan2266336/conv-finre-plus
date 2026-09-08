@@ -109,6 +109,26 @@ def write_map(mapping: Dict[str, Any], path: str) -> None:
     target.write_text(json.dumps(ordered, indent=2, ensure_ascii=False))
 
 
+def read_map_names(path: str | Path) -> List[str]:
+    """The real names the pseudonyms stand for, if the map is on this machine.
+
+    A relative path is read from the project root rather than the working
+    directory: a check that quietly finds no map is a check that passes
+    everything, and both publishers -- datasets and results -- depend on this
+    one returning the whole cohort.
+    """
+    from multi_llm_finre.env import project_root
+
+    file = Path(path)
+    if not file.is_absolute():
+        file = project_root() / file
+    if not file.exists():
+        return []
+    mapping = json.loads(file.read_text(encoding="utf-8"))
+    return [v.get("real", "") for v in mapping.values()
+            if isinstance(v, dict) and v.get("real")]
+
+
 def contains_any_name(text: str, names: Iterable[str]) -> Optional[str]:
     """The first real name appearing in `text`, matching parts as well.
 

@@ -7,18 +7,38 @@
 # Keys come from .env (OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY) and
 # are never written in this file.
 run_name: cfp_eval
-dataset_root: outputs/cfp_datasets
 output_root: outputs/cfp_eval
 
+# Where the conditions come from. The datasets are on the Hub; each config is
+# downloaded once into hub_cache and read from there afterwards, so a run from
+# the Hub and a run from a local build are the same run below this line.
+hub_datasets:
+  - YanAdjeNole/conv-finre-plus                  # the main experiment
+  # - YanAdjeNole/conv-finre-plus-single-agent   # the paired comparison arm
+hub_cache: .cache/cfp_datasets
+
+# The local build, used with --local (or when hub_datasets is empty).
+dataset_root: outputs/cfp_datasets
+
 # Which decision points to score on. Substrings, matched against the condition
-# file names. The default three are the ones worth having first: the baseline,
-# the floor with no conversation at all, and the control that keeps the same
-# amount of history but makes it someone else's -- a model scoring the same on
-# that one was not reading the history.
+# names. The default three are the ones worth having first: the baseline, the
+# floor with no conversation at all, and the control that keeps the same amount
+# of history but makes it someone else's -- a model scoring the same on that
+# one was not reading the history.
+#
+# These match Hub condition names (`<repo>__<config>`). Running --local instead
+# needs the local file names, which spell out all eight axes:
+#
+#   --condition hist-full__src-human__arch-multi_agent \
+#   --condition hist-market_only__src-human__arch-multi_agent \
+#   --condition hist-wrong_user__src-human__arch-multi_agent
+#
+# The `arch-` part matters there: `hist-full` alone would also pull the
+# single-agent arm out of the other built directories.
 conditions:
-  - hist-full__src-human__arch-multi_agent
-  - hist-market_only__src-human__arch-multi_agent
-  - hist-wrong_user__src-human__arch-multi_agent
+  - conv-finre-plus__hist-full
+  - conv-finre-plus__hist-market_only
+  - conv-finre-plus__hist-wrong_user
 
 temperature: 0.0
 # A reasoning model spends most of this on its working before the answer, which

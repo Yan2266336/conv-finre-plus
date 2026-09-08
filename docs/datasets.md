@@ -24,6 +24,50 @@ badly and is worth knowing how to skim: `hist-` is what the model was shown, `pr
 /`util-` are how its answer is scored, and the baseline value of every axis is
 the one in the file above.
 
+## On the Hub
+
+The built sets are published under `YanAdjeNole`, private, one repository per
+experimental arm and one config per condition. A config is named by the axis on
+which it differs from the arm's baseline, so the eight-axis file name does not
+have to be read.
+
+| Repository | Configs | Users | What it is |
+|---|---|---|---|
+| **`YanAdjeNole/conv-finre-plus`** | 15 | 42 | **The main experiment.** `hist-full` is the default. |
+| `YanAdjeNole/conv-finre-plus-single-agent` | 3 | 42 | The paired comparison arm. |
+| `YanAdjeNole/conv-finre-plus-history-ablation` | 8 | 10 | The earlier history sweep. Superseded. |
+| `YanAdjeNole/conv-finre-plus-legacy-parity` | 1 | 10 | Reproduces `TheFinAI/conv-finre` byte for byte. |
+
+```python
+from datasets import load_dataset
+
+ds = load_dataset("YanAdjeNole/conv-finre-plus", "hist-full")["test"]   # 966 rows
+ds = load_dataset("YanAdjeNole/conv-finre-plus", "hist-wrong_user")["test"]
+```
+
+The fields are those of `TheFinAI/conv-finre` -- `id`, `user_id`, `step`,
+`date`, `messages`, `labels`, `meta`, `prompt`, with `advisor` / `user` /
+`system` speakers in `messages`. `labels` and `meta` carry additional keys;
+nothing was removed, so code written against the published schema still reads
+these. `legacy_parity` was checked record by record against
+`TheFinAI/conv-finre`: same ids, same prompts, same shared labels, 0 of 230
+differing.
+
+**Republishing.** `configs/datasets/publish.yaml` says which built directory
+goes to which repository.
+
+```bash
+python -m conv_finre_plus.datasets.publish_cli --dry-run   # check, upload nothing
+python -m conv_finre_plus.datasets.publish_cli
+```
+
+Every line of every file is read against the pseudonym map before anything
+leaves the machine, and a real name refuses the publication -- as does a
+missing map. These are transcripts of conversations with real people, and a
+name that slipped through the substitution would be downloadable by everyone
+the repository is ever shared with. Repositories are private unless the config
+says otherwise.
+
 ## What a record is
 
 One decision point: the conversation up to step *t−1*, the 7-day market

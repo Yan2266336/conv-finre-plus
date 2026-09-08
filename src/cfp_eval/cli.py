@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .backends.factory import build_backend
 from .config import load_eval_config
-from .dataset import find_conditions
+from .dataset import find_conditions, materialize_hub_dataset
 from .plan import describe, group_by_prompts
 from .runner import run_grouped
 
@@ -36,6 +36,12 @@ def main() -> None:
     ap.add_argument("--dry-run-upload", action="store_true",
                     help="run the pre-publication checks and report what would "
                          "be sent, without sending it")
+    ap.add_argument("--hub-dataset", action="append", metavar="OWNER/NAME",
+                    help="read conditions from this Hub dataset instead of "
+                         "the local build (repeatable)")
+    ap.add_argument("--local", action="store_true",
+                    help="ignore the config's hub_datasets and read the local "
+                         "build under dataset_root")
     ap.add_argument("--describe", metavar="MODEL",
                     help="print one model's serving needs as shell variables, "
                          "for a launcher to read")
@@ -60,10 +66,19 @@ def main() -> None:
         print(f"CFP_MEM_FRACTION={serve.get('mem_fraction', 0.85)}")
         return
     patterns = args.condition or cfg.conditions
-    paths = find_conditions(cfg.dataset_root, patterns)
+    repos = [] if args.local else (args.hub_dataset or cfg.hub_datasets)
+    if repos:
+        paths = []
+        for repo in repos:
+            got = materialize_hub_dataset(repo, patterns, cfg.hub_cache)
+            print(f"{repo}: {len(got)} condition(s) from the Hub", flush=True)
+            paths.extend(got)
+    else:
+        paths = find_conditions(cfg.dataset_root, patterns)
     if not paths:
         raise SystemExit(
-            f"no condition files under {cfg.dataset_root} matching {patterns}")
+            f"no conditions matching {patterns} in "
+            + (", ".join(repos) if repos else cfg.dataset_root))
 
     wanted = args.model or list(cfg.models)
     missing = [m for m in wanted if m not in cfg.models]

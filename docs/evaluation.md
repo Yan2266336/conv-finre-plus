@@ -78,6 +78,40 @@ hub:
   token_env: MY_HF_TOKEN     # still read from .env
 ```
 
+## Where the conditions come from
+
+The Hub, by default. `configs/eval/models.yaml` names the repositories:
+
+```yaml
+hub_datasets:
+  - YanAdjeNole/conv-finre-plus
+hub_cache: .cache/cfp_datasets
+```
+
+Each config is downloaded once, written into `hub_cache` as the same jsonl a
+local build produces, and read from there afterwards. There is one code path
+below that point: grouping, resume, output directories and the analysis stage
+cannot tell where the data came from, and a rerun costs no download.
+
+A Hub condition is named `<repo>__<config>` -- `conv-finre-plus__hist-full` --
+because both arms have a `hist-full` and one output directory for the two would
+merge the comparison they exist to make. That name is what `--condition`
+matches and what the results directory is called.
+
+```bash
+bash scripts/run_eval.sh gpt-4o                                     # the Hub
+bash scripts/run_eval.sh gpt-4o --hub-dataset YanAdjeNole/conv-finre-plus-single-agent
+bash scripts/run_eval.sh gpt-4o --local --condition hist-full__src-human__arch-multi_agent
+```
+
+`--local` reads the built directories under `dataset_root` instead. The local
+file names spell out all eight axes, so a `--condition` for a local run has to
+include `arch-multi_agent`: `hist-full` alone would also match the single-agent
+arm in the other built directories, and those share file names.
+
+Private repositories need `HF_TOKEN` in `.env`, the same token used for
+publishing.
+
 ## How the conversation reaches the model
 
 The datasets carry each decision point twice: as chat turns, and as one

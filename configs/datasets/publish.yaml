@@ -1,0 +1,52 @@
+# Which built dataset goes to which Hub repository.
+#
+# One repository per experimental arm, one config per condition. A config is
+# named by the axis on which it differs from the arm's baseline, so the sweeps
+# read as `hist-wrong_user`, `pref-oracle`, `util-vol` rather than as the
+# eight-axis file name.
+#
+#   python -m conv_finre_plus.datasets.publish_cli --dry-run
+#   python -m conv_finre_plus.datasets.publish_cli
+#
+# Private unless this file says otherwise. Nothing is uploaded that has not
+# been read line by line against the pseudonym map first.
+owner: YanAdjeNole
+private: true
+pseudonym_map: data/questionnaires/pseudonym_map.json
+
+datasets:
+  - run: cfp_main
+    repo: conv-finre-plus
+    baseline_from: configs/datasets/cfp_main.yaml
+    description: >-
+      The main Conv-FinRe+ benchmark: multi-agent advisory conversations, every
+      history condition, and every label variant. `hist-full` is the baseline
+      everything else is read against; `hist-market_only` is the floor with no
+      conversation at all, and `hist-wrong_user` keeps the same quantity of
+      history but makes it another participant's.
+
+  - run: cfp_arch_paired
+    repo: conv-finre-plus-single-agent
+    baseline_from: configs/datasets/cfp_arch_paired.yaml
+    description: >-
+      The paired comparison arm: the same participants and conditions built
+      from single-agent conversations instead. The difference from
+      `conv-finre-plus` is the effect of how the conversations were generated.
+      The arms differ in model as well as architecture, so a gap between them
+      is not architecture alone.
+
+  - run: history_ablation
+    repo: conv-finre-plus-history-ablation
+    baseline_from: configs/datasets/history_ablation.yaml
+    description: >-
+      All eight history modes over the earlier ten-participant single-agent
+      conversations. Superseded by `conv-finre-plus`, which sweeps the same
+      axis over forty-two participants; kept for continuity.
+
+  - run: legacy_parity
+    repo: conv-finre-plus-legacy-parity
+    baseline_from: configs/datasets/legacy_parity.yaml
+    description: >-
+      A byte-for-byte reproduction of `TheFinAI/conv-finre` from the rewritten
+      pipeline -- same ids, same prompts, same shared labels -- as evidence
+      that the rewrite did not change the data. Not for reporting.

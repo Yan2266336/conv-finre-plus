@@ -72,20 +72,10 @@ def resolve_token(target: HubTarget) -> str:
 
 
 def real_names(path: str | Path) -> List[str]:
-    """The names the pseudonyms stand for, if the map is on this machine.
+    """The names the pseudonyms stand for, if the map is on this machine."""
+    from conv_finre_plus.common.pseudonyms import read_map_names
 
-    A relative path is read from the project root, not the working directory: a
-    check that quietly finds no map is a check that passes everything.
-    """
-    from multi_llm_finre.env import project_root
-
-    file = Path(path)
-    if not file.is_absolute():
-        file = project_root() / file
-    if not file.exists():
-        return []
-    mapping = json.loads(file.read_text(encoding="utf-8"))
-    return [v.get("real", "") for v in mapping.values() if isinstance(v, dict)]
+    return read_map_names(path)
 
 
 def files_to_publish(root: str | Path) -> List[Path]:

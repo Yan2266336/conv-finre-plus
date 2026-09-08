@@ -50,3 +50,24 @@ def test_a_damaged_map_is_not_silently_replaced(tmp_path):
         assert "pseudonym_map.json" in str(error)
     else:
         raise AssertionError("expected a refusal to overwrite an unreadable map")
+
+
+def test_the_map_is_read_from_the_project_root_whatever_the_cwd(tmp_path, monkeypatch):
+    """Both the dataset publisher and the results publisher check against this
+    list, so one reader, resolved the same way for both."""
+    from conv_finre_plus.common.pseudonyms import read_map_names
+
+    root = tmp_path / "proj"
+    (root / "data" / "questionnaires").mkdir(parents=True)
+    (root / ".env").write_text("HF_TOKEN=x\n", encoding="utf-8")
+    (root / "data" / "questionnaires" / "m.json").write_text(json.dumps(
+        {"User_0": {"real": "A Real Person", "pseudonym": "Ann"}}), encoding="utf-8")
+    (root / "outputs").mkdir()
+    monkeypatch.chdir(root / "outputs")
+    assert read_map_names("data/questionnaires/m.json") == ["A Real Person"]
+
+
+def test_a_missing_map_reads_as_no_names_not_an_error(tmp_path):
+    from conv_finre_plus.common.pseudonyms import read_map_names
+
+    assert read_map_names(tmp_path / "absent.json") == []

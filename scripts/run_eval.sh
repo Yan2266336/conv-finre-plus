@@ -40,6 +40,10 @@
 #    --limit N               only the first N records of each condition
 #    --condition SUBSTRING   run only conditions whose name contains this
 #                            (repeatable; overrides the config's list)
+#    --hub-dataset OWNER/NAME  read the conditions from this Hub dataset
+#                            (repeatable; overrides the config's hub_datasets)
+#    --local                 read the local build under dataset_root instead
+#                            of the Hub
 #    --no-resume             start over instead of continuing a partial run
 #    --upload                publish the results to the Hugging Face Hub after
 #                            the run; local files are kept either way. Needs
@@ -154,6 +158,8 @@ while [[ $# -gt 0 ]]; do
     --list)        EXTRA+=(--list); shift ;;
     --limit)       EXTRA+=(--limit "$2"); shift 2 ;;
     --condition)   EXTRA+=(--condition "$2"); shift 2 ;;
+    --hub-dataset) EXTRA+=(--hub-dataset "$2"); shift 2 ;;
+    --local)       EXTRA+=(--local); shift ;;
     --no-resume)   EXTRA+=(--no-resume); shift ;;
     --upload)      EXTRA+=(--upload); shift ;;
     --dry-run-upload) EXTRA+=(--dry-run-upload); shift ;;

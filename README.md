@@ -54,7 +54,9 @@ sbatch scripts/run_eval.sh qwen3-8b
 **[docs/evaluation.md](docs/evaluation.md)** covers adding a model, choosing
 conditions, and what a cluster needs.
 **[docs/datasets.md](docs/datasets.md)** says what each evaluation set measures
-and which one is the main experiment.
+and which one is the main experiment. The sets are on the Hub, private, under
+`YanAdjeNole/conv-finre-plus` and three companions; a run downloads them itself
+and `--local` reads the built directories instead.
 
 ## The four stages
 
@@ -257,7 +259,8 @@ scripts/run_eval.sh    evaluate a model, hosted or local
 scripts/progress.sh    watch a generation run
 docs/evaluation.md     the evaluation guide
 docs/datasets.md       what each evaluation set measures
-tests/  tests_eval/    680 tests
+configs/datasets/publish.yaml   which built set goes to which Hub repository
+tests/  tests_eval/    699 tests
 ```
 
 ## Setting up
