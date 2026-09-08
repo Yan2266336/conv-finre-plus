@@ -172,6 +172,9 @@ def materialize_hub_dataset(
             # Renamed only once it is whole: an interrupted download that left
             # a short file behind would be read as a complete condition.
             partial.replace(path)
+        path.with_name(f"{path.stem}.source.json").write_text(json.dumps({
+            "kind": "hub", "repo_id": repo_id, "config": config,
+        }, indent=2), encoding="utf-8")
         written.append(path)
     return written
 

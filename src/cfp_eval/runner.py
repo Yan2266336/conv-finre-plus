@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from conv_finre_plus.analysis.loaders import parse_final_rank
 
 from .backends.base import Backend, GenerationParams
+from .describe import experiment_summary
 from .dataset import (
     EvalRecord, answered_ids, as_sent, condition_name, read_condition,
 )
@@ -98,6 +99,31 @@ def _looks_like_json(text: str) -> bool:
         return False
 
 
+
+def _provenance(condition_path, records) -> Dict[str, Any]:
+    """Where this condition came from, and what it holds.
+
+    A sidecar written when a Hub config is downloaded says which repository and
+    config; without one the data was read off disk. Either way the answer is in
+    the result, because a path in a cache directory stops meaning anything as
+    soon as the cache is cleared.
+    """
+    path = Path(condition_path)
+    sidecar = path.with_name(f"{path.stem}.source.json")
+    if sidecar.exists():
+        source = json.loads(sidecar.read_text(encoding="utf-8"))
+    else:
+        source = {"kind": "local", "path": str(path)}
+    meta = records[0].meta if records else {}
+    source["tape_id"] = meta.get("tape_id", "")
+    source["n_users"] = len({r.user_id for r in records})
+    source["records"] = len(records)
+    source["steps"] = sorted({r.step for r in records})[:1] + \
+        sorted({r.step for r in records})[-1:]
+    return source
+
+
+
 def run_condition(
     backend: Backend,
     condition_path: str | Path,
@@ -164,20 +190,29 @@ def run_condition(
         reused=len(records) - len(todo), json_valid=json_ok,
         perm_valid=perm_ok, seconds=time.time() - started,
     )
-    _write_manifest(out_dir, backend, params, report, condition_path)
+    _write_manifest(out_dir, backend, params, report, condition_path,
+                    records, prompt_form)
     return report
 
 
 def _write_manifest(
     out_dir: Path, backend: Backend, params: GenerationParams,
     report: RunReport, condition_path: str | Path,
+    records: Sequence[EvalRecord], prompt_form: str = "prompt",
 ) -> None:
+    condition_axes = records[0].meta.get("condition", {}) if records else {}
     (out_dir / "run_meta.json").write_text(json.dumps({
         "model": report.model,
         "backend": backend.name,
         "model_id": backend.model,
         "condition": report.condition,
         "condition_path": str(condition_path),
+        # What this run measured, in English and in its axes, so the result
+        # explains itself without the condition matrix to hand.
+        "experiment": experiment_summary(condition_axes),
+        "condition_axes": condition_axes,
+        "dataset": _provenance(condition_path, records),
+        "prompt_form": prompt_form,
         "finished": datetime.now().astimezone().isoformat(timespec="seconds"),
         "records": report.total,
         "asked_this_run": report.asked,
@@ -249,11 +284,17 @@ def replay_group(
                 json_ok += int(line["json_valid"])
                 perm_ok += int(line["perm_valid"])
                 handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+        follower_axes = records[0].meta.get("condition", {}) if records else {}
         (out_dir / "run_meta.json").write_text(json.dumps({
             "model": model_name,
             "condition": condition_name(follower),
             "answers_reused_from": condition_name(group.leader),
             "reason": "identical prompts; the conditions differ only in labels",
+            # The answers came from elsewhere; what this condition measures is
+            # its own, and that is the part someone reading the results needs.
+            "experiment": experiment_summary(follower_axes),
+            "condition_axes": follower_axes,
+            "dataset": _provenance(follower, records),
             "records": len(records),
             "json_valid": json_ok, "perm_valid": perm_ok,
         }, indent=2, ensure_ascii=False), encoding="utf-8")

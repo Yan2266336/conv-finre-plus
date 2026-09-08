@@ -51,8 +51,10 @@ sbatch scripts/run_eval.sh qwen3-8b
 ```
 
 `bash scripts/run_eval.sh --help` prints the full usage.
-**[docs/evaluation.md](docs/evaluation.md)** covers adding a model, choosing
-conditions, and what a cluster needs.
+**[docs/running.md](docs/running.md)** is the operating guide: where the data
+comes from (Hub or local), how to score a model, what a run writes, and how the
+results get published. **[docs/evaluation.md](docs/evaluation.md)** covers the
+framework's internals.
 **[docs/datasets.md](docs/datasets.md)** says what each evaluation set measures
 and which one is the main experiment. The sets are on the Hub, private, under
 `YanAdjeNole/conv-finre-plus` and three companions; a run downloads them itself
@@ -257,10 +259,11 @@ src/multi_llm_finre/   the provider adapters both use
 configs/               one directory per stage
 scripts/run_eval.sh    evaluate a model, hosted or local
 scripts/progress.sh    watch a generation run
-docs/evaluation.md     the evaluation guide
+docs/running.md        how to run an evaluation, end to end
+docs/evaluation.md     the framework's internals
 docs/datasets.md       what each evaluation set measures
 configs/datasets/publish.yaml   which built set goes to which Hub repository
-tests/  tests_eval/    699 tests
+tests/  tests_eval/    704 tests
 ```
 
 ## Setting up
