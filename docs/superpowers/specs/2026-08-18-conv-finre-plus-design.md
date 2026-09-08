@@ -55,11 +55,11 @@
 
 ### 2.2 非负约束导致一半用户的标签退化
 
-无正则 MLE 下，5/10 用户的 `dNLL = NLL(0,0) − NLL(mle)` **精确为 0**（Lingfei Qian、Xueqing Peng、Vincent Jim Zhang、Rosie Guo、Zhuohan Xie）。即 λ 或 γ 从 0 往正方向移动只会降低似然，非负约束顶在边界。
+无正则 MLE 下，5/10 用户的 `dNLL = NLL(0,0) − NLL(mle)` **精确为 0**（User_2、User_5、User_6、User_7、User_9）。即 λ 或 γ 从 0 往正方向移动只会降低似然，非负约束顶在边界。
 
 正则强度扫描（0 → 0.1）对退化用户数、跨用户 τ、hit rate **完全无影响** —— 退化的原因是符号约束，不是惩罚项强度。
 
-模型整体拟合弱：LR 检验仅 Yi Han 显著（p = 0.019），其余 p ≥ 0.34；4 个用户的 pseudo-R² 为负（拟合劣于均匀随机），Zhuohan Xie 达 −0.582、hit rate = 0.00。
+模型整体拟合弱：LR 检验仅 User_3 显著（p = 0.019），其余 p ≥ 0.34；4 个用户的 pseudo-R² 为负（拟合劣于均匀随机），User_9 达 −0.582、hit rate = 0.00。
 
 对这 5 个退化用户，`U = μ̃`，即 **`y_util` 与 `y_mom` 完全重合** —— 直接冲击 §3.4 多视图设计的前提。
 

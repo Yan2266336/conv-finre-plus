@@ -39,7 +39,7 @@ def test_every_risk_item_alias_resolves_to_a_real_column(df):
 
 
 def test_normalize_name_collapses_whitespace_and_case():
-    assert normalize_name("  Yan   WANG ") == "yan wang"
+    assert normalize_name("  Ada   PLACEHOLDER ") == "ada placeholder"
 
 
 def test_encode_risk_features_is_in_unit_interval(df):

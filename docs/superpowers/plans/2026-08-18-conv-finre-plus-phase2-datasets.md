@@ -79,7 +79,7 @@ EVAL = "../evaluation/conv_finre_eval_10users.jsonl"
 def conv():
     if not os.path.exists(HISTORY):
         pytest.skip("legacy user_conversation/ not available")
-    return from_legacy_user_conversation(HISTORY, SELECT, "User_0", "Yan Wang")
+    return from_legacy_user_conversation(HISTORY, SELECT, "User_0", "User_0")
 
 
 @pytest.fixture(scope="module")
@@ -1004,7 +1004,7 @@ def tape():
 
 @pytest.fixture(scope="module")
 def traj(tape):
-    return build_trajectory(tape, _selections("Yan Wang"), tape.tickers)
+    return build_trajectory(tape, _selections("User_0"), tape.tickers)
 
 
 def _builder(tape, traj, **kwargs):
@@ -1015,7 +1015,7 @@ def _builder(tape, traj, **kwargs):
 
 
 def test_oracle_labels_match_the_published_file(tape, traj):
-    """Yan Wang step 1 under the oracle protocol must match the released labels."""
+    """User_0 step 1 under the oracle protocol must match the released labels."""
     labels = _builder(tape, traj).for_step(1)
     assert labels["utility_rank"] == [
         "TSLA", "MRK", "AMZN", "VZ", "MMM", "SPG", "LIN", "XOM", "PG", "JPM"]
@@ -1049,7 +1049,7 @@ def test_every_rank_is_a_permutation(tape, traj):
 
 
 def test_user_choice_comes_from_the_trajectory(tape, traj):
-    selections = {int(s["step"]): s["asset"] for s in _selections("Yan Wang")}
+    selections = {int(s["step"]): s["asset"] for s in _selections("User_0")}
     builder = _builder(tape, traj)
     for step in (1, 7, 23):
         assert builder.for_step(step)["user_choice"] == selections[step]

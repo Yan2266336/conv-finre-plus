@@ -69,7 +69,7 @@ lm-evaluation-harness。当前只做了两类**代码正确性**验证：
 - **418 个测试全绿**
 - **回归对齐门禁（阶段二核心）**：`legacy_parity` 条件产出的 230 条记录，在 `id` / `step` / `date` / `messages` / 四个 rank 标签 / `user_choice` 上与既有 `evaluation/conv_finre_eval_10users.jsonl` **逐条完全一致**
 - **渲染对齐门禁**：panel 消息与 snapshot 块与发布文件逐字匹配
-- **标定对齐门禁**：Yan Wang 的 (λ, γ) = (0.2282, 0.1330)、hit rate 0.5652、三个参考排序
+- **标定对齐门禁**：User_0 的 (λ, γ) = (0.2282, 0.1330)、hit rate 0.5652、三个参考排序
 - 两条生成臂各产出 10 用户 × 23 步的 canonical conversation
 - 8 个 history condition 各 230 条记录、**0 泄露违规**
 - 控制设计验证：`full` / `shuffled` / `wrong_user` 的 prompt 长度完全相同（17128 字符），`shuffled` 与 `full` 消息多重集相同但顺序不同，三者标签一致 —— 消融只变上下文，不引入长度混杂

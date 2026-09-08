@@ -7,6 +7,8 @@ from conv_finre_plus.common.market import build_tape_from_raw_json
 from conv_finre_plus.common.preference import build_trajectory
 from conv_finre_plus.datasets.labels import LabelBuilder, questionnaire_ordinal_scores
 
+from participants import real_name
+
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
 
@@ -26,7 +28,7 @@ def tape():
 
 @pytest.fixture(scope="module")
 def traj(tape):
-    return build_trajectory(tape, _selections("Yan Wang"), tape.tickers)
+    return build_trajectory(tape, _selections(real_name("User_0")), tape.tickers)
 
 
 def _builder(tape, traj, **kwargs):
@@ -70,7 +72,7 @@ def test_every_rank_is_a_permutation(tape, traj):
 
 
 def test_user_choice_comes_from_the_trajectory(tape, traj):
-    selections = {int(s["step"]): s["asset"] for s in _selections("Yan Wang")}
+    selections = {int(s["step"]): s["asset"] for s in _selections(real_name("User_0"))}
     builder = _builder(tape, traj)
     for step in (1, 7, 23):
         assert builder.for_step(step)["user_choice"] == selections[step]

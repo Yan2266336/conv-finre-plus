@@ -33,7 +33,7 @@ def _entry(mu, var):
 
 def _ctx():
     return GenerationContext(
-        user_id="User_0", user_name="Yan Wang", profile={"Risk": "moderate"},
+        user_id="User_0", user_name="User_0", profile={"Risk": "moderate"},
         tape_tickers=CANDS,
         snapshots_by_step={1: {"AMZN": _entry(0.01, 1e-4),
                                "TSLA": _entry(0.02, 4e-4)}},

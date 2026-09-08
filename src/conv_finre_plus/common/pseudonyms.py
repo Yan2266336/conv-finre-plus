@@ -132,7 +132,7 @@ def read_map_names(path: str | Path) -> List[str]:
 def contains_any_name(text: str, names: Iterable[str]) -> Optional[str]:
     """The first real name appearing in `text`, matching parts as well.
 
-    Given 'Xueqing Peng' this also catches a lone 'Xueqing', which is how a
+    Given 'Ada Placeholder' this also catches a lone 'Ada', which is how a
     model actually addresses someone.
     """
     for full in names:

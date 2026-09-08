@@ -22,7 +22,7 @@ def test_every_view_is_a_permutation_of_the_candidates(views):
 
 
 def test_utility_rank_matches_published_labels(views):
-    """Yan Wang step 1 in evaluation/conv_finre_eval_10users.jsonl."""
+    """User_0 step 1 in evaluation/conv_finre_eval_10users.jsonl."""
     _, v = views
     assert v.utility_rank == [
         "TSLA", "MRK", "AMZN", "VZ", "MMM", "SPG", "LIN", "XOM", "PG", "JPM"

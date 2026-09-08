@@ -53,7 +53,7 @@ def test_schema_version_is_cfp1():
 
 def test_conversation_roundtrips_through_json():
     conv = Conversation(
-        user_id="User_0", user_name="Yan Wang",
+        user_id="User_0", user_name="User_0",
         source=SourceInfo(kind="human", run_idx=0),
         generation=GenerationInfo(arch="multi_agent", mode="realization",
                                   config_fingerprint="sha256:abc"),

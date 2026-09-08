@@ -14,6 +14,8 @@ from conv_finre_plus.analysis.identification import (
 from conv_finre_plus.common.market import build_tape_from_raw_json
 from conv_finre_plus.common.preference import build_trajectory, fit_map
 
+from participants import real_name
+
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
 
@@ -36,15 +38,15 @@ def trajectories(tape):
 
 
 def test_report_reproduces_the_spec_findings_for_yan_wang(trajectories):
-    report = identification_report(trajectories["Yan Wang"], sign="constrained")
+    report = identification_report(trajectories[real_name("User_0")], sign="constrained")
     assert report["lambda"] == pytest.approx(0.2282, abs=0.02)
     assert report["hit_rate"] == pytest.approx(0.5652, abs=0.01)
     assert report["degenerate"] is False
 
 
 def test_report_flags_the_degenerate_user(trajectories):
-    """Zhuohan Xie's constrained MLE sits exactly at the corner (spec §2.2)."""
-    report = identification_report(trajectories["Zhuohan Xie"], sign="constrained")
+    """User_9's constrained MLE sits exactly at the corner (spec §2.2)."""
+    report = identification_report(trajectories[real_name("User_9")], sign="constrained")
     assert report["degenerate"] is True
     assert report["d_nll"] == pytest.approx(0.0, abs=1e-6)
     assert report["lr_pvalue"] == pytest.approx(1.0, abs=1e-6)
@@ -52,7 +54,7 @@ def test_report_flags_the_degenerate_user(trajectories):
 
 
 def test_free_sign_rescues_the_degenerate_user(trajectories):
-    report = identification_report(trajectories["Zhuohan Xie"], sign="free")
+    report = identification_report(trajectories[real_name("User_9")], sign="free")
     assert report["degenerate"] is False
     assert report["d_nll"] > 10.0
     assert report["lr_pvalue"] < 0.01
@@ -96,7 +98,7 @@ def test_the_free_sign_makes_labels_more_discriminative(tape, trajectories):
 
 
 def test_prefix_convergence_grows_with_evidence(trajectories):
-    frame = prefix_convergence(trajectories["Yan Wang"], sign="free",
+    frame = prefix_convergence(trajectories[real_name("User_0")], sign="free",
                                steps=[1, 5, 10, 23])
     assert list(frame["step"]) == [1, 5, 10, 23]
     assert list(frame["n_evidence"]) == [0, 4, 9, 22]
@@ -105,6 +107,6 @@ def test_prefix_convergence_grows_with_evidence(trajectories):
 
 
 def test_prefix_convergence_first_row_has_no_delta(trajectories):
-    frame = prefix_convergence(trajectories["Yan Wang"], sign="free", steps=[1, 2, 3])
+    frame = prefix_convergence(trajectories[real_name("User_0")], sign="free", steps=[1, 2, 3])
     assert np.isnan(frame["param_delta"].iloc[0])
     assert not np.isnan(frame["param_delta"].iloc[1])

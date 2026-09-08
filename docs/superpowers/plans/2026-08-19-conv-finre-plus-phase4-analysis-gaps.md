@@ -231,7 +231,7 @@ def test_steps_to_stabilise_requires_the_run_to_persist():
 
 
 def test_ranking_stability_reaches_one_at_the_final_step(tape, trajectories):
-    frame = ranking_stability(tape, trajectories["Yan Wang"], sign="free")
+    frame = ranking_stability(tape, trajectories["User_0"], sign="free")
     assert list(frame.columns) >= ["step", "tau_vs_final"]
     assert frame["tau_vs_final"].iloc[-1] == pytest.approx(1.0)
     assert frame["tau_vs_final"].between(-1, 1).all()

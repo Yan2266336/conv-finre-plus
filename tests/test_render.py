@@ -23,7 +23,7 @@ EVAL = "../evaluation/conv_finre_eval_10users.jsonl"
 def conv():
     if not os.path.exists(HISTORY):
         pytest.skip("legacy user_conversation/ not available")
-    return from_legacy_user_conversation(HISTORY, SELECT, "User_0", "Yan Wang")
+    return from_legacy_user_conversation(HISTORY, SELECT, "User_0", "User_0")
 
 
 @pytest.fixture(scope="module")

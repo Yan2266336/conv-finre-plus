@@ -285,7 +285,7 @@ def _results_tree(tmp_path, text='{"final_rank": []}'):
     return tmp_path / "out"
 
 
-def _map(tmp_path, real="Yan Wang"):
+def _map(tmp_path, real="Ada Placeholder"):
     p = tmp_path / "pseudonym_map.json"
     p.write_text(json.dumps({"User_0": {"real": real, "pseudonym": "Alex"}}))
     return str(p)
@@ -315,7 +315,7 @@ def test_results_naming_a_participant_are_not_published(tmp_path):
     """The check runs before anything leaves the machine, not after."""
     from cfp_eval.hub import HubTarget, upload_results
 
-    root = _results_tree(tmp_path, text="I think Yan Wang would pick Amazon")
+    root = _results_tree(tmp_path, text="I think Ada Placeholder would pick Amazon")
     target = HubTarget(repo_id="me/x", pseudonym_map=_map(tmp_path))
     with pytest.raises(RuntimeError, match="names a real participant"):
         upload_results(root, target, dry_run=True)

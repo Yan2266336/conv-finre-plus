@@ -99,7 +99,7 @@ def test_schema_version_is_cfp1():
 
 def test_conversation_roundtrips_through_json():
     conv = Conversation(
-        user_id="User_0", user_name="Yan Wang",
+        user_id="User_0", user_name="User_0",
         source=SourceInfo(kind="human", run_idx=0),
         generation=GenerationInfo(arch="multi_agent", mode="realization",
                                   config_fingerprint="sha256:abc"),
@@ -803,7 +803,7 @@ def test_every_risk_item_alias_resolves_to_a_real_column(df):
 
 
 def test_normalize_name_collapses_whitespace_and_case():
-    assert normalize_name("  Yan   WANG ") == "yan wang"
+    assert normalize_name("  Ada   PLACEHOLDER ") == "ada placeholder"
 
 
 def test_encode_risk_features_is_in_unit_interval(df):
@@ -1060,12 +1060,12 @@ def tape():
 
 @pytest.fixture(scope="module")
 def yan(tape):
-    return build_trajectory(tape, _load_selections("Yan Wang"), tape.tickers)
+    return build_trajectory(tape, _load_selections("User_0"), tape.tickers)
 
 
 @pytest.fixture(scope="module")
 def zhuohan(tape):
-    return build_trajectory(tape, _load_selections("Zhuohan Xie"), tape.tickers)
+    return build_trajectory(tape, _load_selections("User_9"), tape.tickers)
 
 
 def test_sign_bounds():
@@ -1087,7 +1087,7 @@ def test_nll_of_uniform_params_matches_analytic_value(yan):
 
 
 def test_oracle_constrained_reproduces_known_values(yan):
-    """Yan Wang's published DNA is lambda~0.228, gamma~0.133."""
+    """User_0's published DNA is lambda~0.228, gamma~0.133."""
     lam, gam = fit_map(yan, prior=(0.0, 0.0), precision=0.01, sign="constrained")
     assert lam == pytest.approx(0.228, abs=0.02)
     assert gam == pytest.approx(0.133, abs=0.02)
@@ -1425,7 +1425,7 @@ def test_every_view_is_a_permutation_of_the_candidates(views):
 
 
 def test_utility_rank_matches_published_labels(views):
-    """Yan Wang step 1 in evaluation/conv_finre_eval_10users.jsonl."""
+    """User_0 step 1 in evaluation/conv_finre_eval_10users.jsonl."""
     _, v = views
     assert v.utility_rank == [
         "TSLA", "MRK", "AMZN", "VZ", "MMM", "SPG", "LIN", "XOM", "PG", "JPM"
@@ -1743,7 +1743,7 @@ def _entry(mu):
 def _ctx():
     return GenerationContext(
         user_id="User_0",
-        user_name="Yan Wang",
+        user_name="User_0",
         profile={"Risk": "moderate"},
         tape_tickers=["AMZN", "TSLA"],
         snapshots_by_step={s: {"AMZN": _entry(0.01 * s), "TSLA": _entry(0.02 * s)}
@@ -2718,7 +2718,7 @@ def _entry(mu, var):
 
 def _ctx():
     return GenerationContext(
-        user_id="User_0", user_name="Yan Wang", profile={"Risk": "moderate"},
+        user_id="User_0", user_name="User_0", profile={"Risk": "moderate"},
         tape_tickers=CANDS,
         snapshots_by_step={1: {"AMZN": _entry(0.01, 1e-4),
                                "TSLA": _entry(0.02, 4e-4)}},
@@ -3113,7 +3113,7 @@ def _entry(mu, var):
 
 def _ctx():
     return GenerationContext(
-        user_id="User_0", user_name="Yan Wang", profile={"Risk": "moderate"},
+        user_id="User_0", user_name="User_0", profile={"Risk": "moderate"},
         tape_tickers=CANDS,
         snapshots_by_step={1: {"AMZN": _entry(0.01, 1e-4),
                                "TSLA": _entry(0.02, 4e-4)}},
@@ -3406,7 +3406,7 @@ def _entry(mu):
 
 def _ctx():
     return GenerationContext(
-        user_id="User_0", user_name="Yan Wang", profile={"Risk": "moderate"},
+        user_id="User_0", user_name="User_0", profile={"Risk": "moderate"},
         tape_tickers=CANDS,
         snapshots_by_step={s: {"AMZN": _entry(0.01), "TSLA": _entry(0.02)}
                            for s in (1, 2, 3)},
@@ -3671,7 +3671,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def conv():
     return from_legacy_user_conversation(HISTORY, SELECT, user_id="User_0",
-                                         user_name="Yan Wang")
+                                         user_name="User_0")
 
 
 def test_marker_constant():
@@ -4485,7 +4485,7 @@ git commit -m "feat(cfp): generation runner, config and CLI with mock end-to-end
 
 - [ ] `$CFP_PY -m pytest tests/ -v` 全绿
 - [ ] `outputs/cfp/mock_multi_agent/` 与 `outputs/cfp/mock_single_agent/` 各含 10 个 canonical conversation + manifest
-- [ ] Task 2 / 5 / 6 的三组「与既有发布数据一致」门禁测试通过（market tape 数值、Yan Wang 的 λ/γ、三个参考排序）
+- [ ] Task 2 / 5 / 6 的三组「与既有发布数据一致」门禁测试通过（market tape 数值、User_0 的 λ/γ、三个参考排序）
 - [ ] `AgenticCLIProvider` 对本机 harness 的探测结果已记录
 - [ ] 旧 `multi_llm_finre` CLI 未被破坏
 

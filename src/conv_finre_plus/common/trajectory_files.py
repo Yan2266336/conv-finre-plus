@@ -2,7 +2,7 @@
 
 The convention is ``run_summary_<date>_<uuid> - <Name>.json``, but the
 separator is hand-typed and does drift (one file in the 42-participant set
-reads ``<uuid>-Bin Xia``). Splitting on " - " drops those participants
+reads ``<uuid>-User_10``). Splitting on " - " drops those participants
 silently, so parsing anchors on the UUID instead, which has a fixed shape.
 """
 from __future__ import annotations

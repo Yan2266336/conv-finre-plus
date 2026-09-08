@@ -84,11 +84,11 @@ def test_the_readme_declares_every_config_and_the_default(tmp_path):
 def test_a_real_name_in_a_conversation_stops_the_upload(tmp_path):
     path = tmp_path / "c.jsonl"
     path.write_text(json.dumps({
-        "id": "x", "messages": [{"role": "user", "content": "I am Wenhao Li"}],
-        "prompt": "[USER]\nI am Wenhao Li", "labels": {}, "meta": {},
+        "id": "x", "messages": [{"role": "user", "content": "I am Ada Placeholder"}],
+        "prompt": "[USER]\nI am Ada Placeholder", "labels": {}, "meta": {},
     }) + "\n", encoding="utf-8")
-    problems = check_conversations([path], ["Wenhao Li"])
-    assert problems and "Wenhao" in problems[0]
+    problems = check_conversations([path], ["Ada Placeholder"])
+    assert problems and "Ada" in problems[0]
 
 
 def test_no_pseudonym_map_stops_the_upload(tmp_path):

@@ -16,6 +16,8 @@ from conv_finre_plus.common.preference import (
     negative_log_likelihood,
 )
 
+from participants import real_name
+
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
 
@@ -35,12 +37,12 @@ def tape():
 
 @pytest.fixture(scope="module")
 def yan(tape):
-    return build_trajectory(tape, _load_selections("Yan Wang"), tape.tickers)
+    return build_trajectory(tape, _load_selections(real_name("User_0")), tape.tickers)
 
 
 @pytest.fixture(scope="module")
 def zhuohan(tape):
-    return build_trajectory(tape, _load_selections("Zhuohan Xie"), tape.tickers)
+    return build_trajectory(tape, _load_selections(real_name("User_9")), tape.tickers)
 
 
 def test_sign_bounds():
@@ -60,7 +62,7 @@ def test_nll_is_finite_and_positive(yan):
 
 
 def test_oracle_constrained_reproduces_known_values(yan):
-    """Yan Wang's published DNA is lambda~0.228, gamma~0.133."""
+    """User_0's published DNA is lambda~0.228, gamma~0.133."""
     lam, gam = fit_map(yan, prior=(0.0, 0.0), precision=0.01, sign="constrained")
     assert lam == pytest.approx(0.228, abs=0.02)
     assert gam == pytest.approx(0.133, abs=0.02)

@@ -53,11 +53,11 @@ def test_an_oddly_separated_filename_still_matches(cfg, tmp_path):
     from conv_finre_plus.common.trajectory_files import participant_name
 
     assert participant_name(
-        "run_summary_2026-06-23_280cee19-823e-4776-a207-d0dadddc94ea-Bin Xia.json"
-    ) == "Bin Xia"
+        "run_summary_2026-06-23_280cee19-823e-4776-a207-d0dadddc94ea-User_10.json"
+    ) == "User_10"
     assert participant_name(
-        "run_summary_2026-01-14_cded4761-9320-4fd5-9f3d-324bf15e4495 - Yan Wang.json"
-    ) == "Yan Wang"
+        "run_summary_2026-01-14_cded4761-9320-4fd5-9f3d-324bf15e4495 - User_0.json"
+    ) == "User_0"
     assert participant_name("run_summary_not_a_uuid - X.json") is None
 
 

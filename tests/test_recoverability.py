@@ -20,6 +20,8 @@ from conv_finre_plus.common.questionnaire import (
     RISK_ITEMS, encode_risk_features, load_questionnaire,
 )
 
+from participants import real_name
+
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
 XLSX = "data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx"
@@ -183,7 +185,7 @@ def test_steps_to_stabilise_requires_the_run_to_persist():
 
 
 def test_ranking_stability_reaches_one_at_the_final_step(tape, trajectories):
-    frame = ranking_stability(tape, trajectories["Yan Wang"], sign="free")
+    frame = ranking_stability(tape, trajectories[real_name("User_0")], sign="free")
     assert "tau_vs_final" in frame.columns
     assert frame["tau_vs_final"].between(-1, 1).all()
 

@@ -121,7 +121,7 @@ Use this when the user role is a local Llama or another local HF model.
 
 Run only one user:
 ```bash
-python -m multi_llm_finre.cli --config configs/uploaded_data_mock.yaml --user-name "Yan Wang"
+python -m multi_llm_finre.cli --config configs/uploaded_data_mock.yaml --user-name "User_0"
 ```
 
 Run first 3 users:

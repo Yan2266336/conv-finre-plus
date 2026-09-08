@@ -8,6 +8,8 @@ from conv_finre_plus.generation.adapters import (
     from_multi_llm_finre_output,
 )
 
+from participants import real_name
+
 LEGACY_DIR = "../user_conversation"
 HISTORY = os.path.join(LEGACY_DIR, "User_0_conversation_history.json")
 SELECT = os.path.join(LEGACY_DIR, "User_0_conversation_select.json")
@@ -19,7 +21,7 @@ def conv():
     if not os.path.exists(HISTORY):
         pytest.skip("legacy user_conversation/ not available")
     return from_legacy_user_conversation(HISTORY, SELECT, user_id="User_0",
-                                         user_name="Yan Wang")
+                                         user_name="User_0")
 
 
 def test_marker_constant():
@@ -67,7 +69,8 @@ def test_multi_llm_finre_output_converts():
     if not os.path.exists(MLLM):
         pytest.skip("multi_llm_finre output not available")
     conv = from_multi_llm_finre_output(MLLM)
-    assert conv.user_name == "Yan Wang"
+    # a real file, so the name in it is the real one; resolved, not written
+    assert conv.user_name == real_name("User_0")
     assert len(conv.steps) == 23
     assert conv.generation.arch == "multi_agent"
     assert len(conv.market.candidates) == 10
