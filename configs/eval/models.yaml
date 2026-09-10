@@ -45,7 +45,10 @@ temperature: 0.0
 # is about 60 tokens. At 512 every Qwen3 response was still inside <think> when
 # it was cut off and none of them parsed.
 max_tokens: 4096
-batch_size: 32
+# How many records are handed to a backend at once. It caps how many
+# requests a hosted model can have in flight, so a value below a model's
+# `concurrency` wastes the rest of it.
+batch_size: 64
 resume: true
 
 # Publishing the results to the Hugging Face Hub. Nothing is published unless a
@@ -90,7 +93,10 @@ models:
     model: deepseek-v4-flash
     api_key_env: DEEPSEEK_API_KEY
     base_url: https://api.deepseek.com
-    concurrency: 8
+    # A slow endpoint -- about a minute per request -- so the run is bounded by
+    # how many are in flight rather than by the model. Measured on 128 records
+    # of hist-full: 7.3/min at 8, 19/min at 32, 37/min at 64.
+    concurrency: 64
 
   # ----------------------------------------------------------------- local --
   # `tp` must match the GPU count the job asks for: run_eval.sh checks this and
