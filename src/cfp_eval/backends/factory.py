@@ -29,6 +29,11 @@ def serving_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     serve.setdefault("tp", 1)
     serve.setdefault("context_length", 32768)
     serve.setdefault("mem_fraction", 0.85)
+    # Flags only this model needs, handed to the server verbatim. An
+    # architecture the engine has no kernel for can fall back to the
+    # transformers implementation this way, without the launcher growing an
+    # option per model.
+    serve.setdefault("extra_args", "")
     return serve
 
 

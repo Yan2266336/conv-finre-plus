@@ -129,6 +129,56 @@ models:
         chat_template_kwargs: {enable_thinking: false}
     serve: {tp: 2, context_length: 65536, mem_fraction: 0.85}
 
+  # ---- the 2026 open-weights cohort -------------------------------------
+  # Sized from the weights on the Hub against the cards here: H100 is 80 GB,
+  # H200 is 141 GB, four to a node. A 250 GB model on four H100s leaves 70 GB
+  # for the KV cache across all four; on four H200s it leaves 314 GB, which is
+  # the difference between running and dying at the first long prompt.
+
+  gemma-4-26b-a4b-it:
+    kind: sglang_served
+    model: google/gemma-4-26B-A4B-it
+    concurrency: 16
+    # SGLang 0.5.10 has no kernel for Gemma4ForConditionalGeneration; the
+    # transformers implementation does, and is slower but correct.
+    serve: {tp: 2, context_length: 65536, mem_fraction: 0.85,
+            extra_args: "--model-impl transformers"}
+
+  gpt-oss-120b:
+    kind: sglang_served
+    model: openai/gpt-oss-120b
+    concurrency: 16
+    # mxfp4 already: 65 GB of weights, not the 196 GB the repo listing suggests
+    # -- `original/` and `metal/` are the same model again in other formats.
+    serve: {tp: 2, context_length: 65536, mem_fraction: 0.85}
+
+  mistral-small-4-119b:
+    kind: sglang_served
+    model: mistralai/Mistral-Small-4-119B-2603
+    concurrency: 16
+    # fp8 block-quantised, 242 GB.
+    serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
+
+  qwen3.5-122b-a10b:
+    kind: sglang_served
+    model: Qwen/Qwen3.5-122B-A10B
+    concurrency: 16
+    # 122B total, 10B active. 250 GB of bf16.
+    serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
+
+  nemotron-3-super-120b:
+    kind: sglang_served
+    model: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16
+    concurrency: 16
+    serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
+
+  step-3.5-flash:
+    kind: sglang_served
+    model: stepfun-ai/Step-3.5-Flash
+    concurrency: 16
+    # 399 GB: the only one here that does not fit on four H100s at all.
+    serve: {tp: 4, context_length: 65536, mem_fraction: 0.90}
+
   llama-3.1-8b-instruct:
     kind: sglang_served
     model: meta-llama/Llama-3.1-8B-Instruct

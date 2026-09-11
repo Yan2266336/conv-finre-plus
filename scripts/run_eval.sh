@@ -279,15 +279,19 @@ export SGLANG_ENDPOINT="http://127.0.0.1:${PORT}/v1"
 export SGLANG_API_KEY="${SGLANG_API_KEY:-not-checked}"
 SERVER_LOG="logs/sglang-${MODEL}-${SLURM_JOB_ID:-local}.log"
 
-echo "  serving    : $CFP_MODEL_PATH  tp=$CFP_TP port=$PORT"
+echo "  serving    : $CFP_MODEL_PATH  tp=$CFP_TP port=$PORT${CFP_EXTRA_ARGS:+  $CFP_EXTRA_ARGS}"
 echo "  server log : $SERVER_LOG"
 nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader || true
 
+# Word-split on purpose: CFP_EXTRA_ARGS is a model's own server flags, and
+# empty expands to nothing.
+# shellcheck disable=SC2086
 "$PY" -m sglang.launch_server \
   --model-path "$CFP_MODEL_PATH" \
   --port "$PORT" --tp-size "$CFP_TP" \
   --mem-fraction-static "$CFP_MEM_FRACTION" \
   --context-length "$CFP_CONTEXT_LENGTH" \
+  ${CFP_EXTRA_ARGS:-} \
   --host 127.0.0.1 > "$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 # However this script ends -- finished, failed, or scancelled -- the server

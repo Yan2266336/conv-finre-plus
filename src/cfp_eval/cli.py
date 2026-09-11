@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 
 from .backends.factory import build_backend
@@ -64,6 +65,9 @@ def main() -> None:
         print(f"CFP_TP={serve.get('tp', 1)}")
         print(f"CFP_CONTEXT_LENGTH={serve.get('context_length', 32768)}")
         print(f"CFP_MEM_FRACTION={serve.get('mem_fraction', 0.85)}")
+        # Quoted: a shell eval's this, and flags with spaces must arrive as one
+        # variable rather than as several.
+        print("CFP_EXTRA_ARGS=" + shlex.quote(str(serve.get("extra_args", ""))))
         return
     patterns = args.condition or cfg.conditions
     repos = [] if args.local else (args.hub_dataset or cfg.hub_datasets)

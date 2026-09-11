@@ -529,3 +529,36 @@ def test_request_extras_do_not_reach_the_backend_constructor(tmp_path):
         "    extra: {extra_body: {a: 1}}\n", encoding="utf-8")
     cfg = load_eval_config(config)
     assert build_backend(cfg.models["thinker"]).model == "m"
+
+
+def test_a_model_may_add_its_own_server_flags(tmp_path):
+    """Some models need a flag no other model needs -- an architecture SGLang
+    has no kernel for falls back to the transformers implementation -- and the
+    launcher should not grow an option per model to say so."""
+    from cfp_eval.backends.factory import serving_spec
+
+    spec = {"kind": "sglang_served", "model": "org/M",
+            "serve": {"tp": 2, "extra_args": "--model-impl transformers"}}
+    assert serving_spec(spec)["extra_args"] == "--model-impl transformers"
+
+
+def test_server_flags_are_quoted_for_the_launcher(tmp_path, capsys):
+    """--describe is eval'd by a shell, so a value with spaces has to survive
+    it as one variable rather than becoming several."""
+    import sys
+
+    from cfp_eval.cli import main
+
+    config = tmp_path / "models.yaml"
+    config.write_text(
+        "run_name: t\nmodels:\n  m:\n    kind: sglang_served\n    model: org/M\n"
+        "    serve: {tp: 2, extra_args: --model-impl transformers}\n",
+        encoding="utf-8")
+    argv = sys.argv
+    sys.argv = ["cli", "--config", str(config), "--describe", "m"]
+    try:
+        main()
+    finally:
+        sys.argv = argv
+    printed = capsys.readouterr().out
+    assert "CFP_EXTRA_ARGS='--model-impl transformers'" in printed
