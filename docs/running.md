@@ -251,6 +251,20 @@ bash scripts/run_eval.sh qwen3.8-27b --upload --hub-repo … --public
 bash scripts/run_eval.sh qwen3.8-27b --dry-run-upload --hub-repo …   # check only
 ```
 
+**When the run finished but the upload did not.** An exhausted API balance and
+a publication check that was wrong have both cost a completed evaluation its
+upload. Re-running the model to get another chance at sending costs hours and
+answers nothing, so publishing on its own is its own command:
+
+```bash
+bash scripts/run_eval.sh --upload-only --hub-repo OWNER/NAME
+bash scripts/run_eval.sh --upload-only --dry-run-upload --hub-repo OWNER/NAME
+```
+
+It reads no dataset, loads no model and needs no GPU -- it names no model at
+all -- so it runs on the login node however the results were produced. The
+publication checks are the same ones.
+
 Or set it once in the config:
 
 ```yaml
@@ -310,6 +324,7 @@ these are transcripts of conversations with real people.
 | `--local` | read the local build under `dataset_root` |
 | `--no-resume` | start over instead of continuing |
 | `--upload` | publish the results afterwards |
+| `--upload-only` | publish what is already there; evaluate nothing |
 | `--dry-run-upload` | run the publication checks, send nothing |
 | `--hub-repo OWNER/NAME` | where to publish |
 | `--public` / `--private` | visibility (private by default) |

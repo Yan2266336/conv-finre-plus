@@ -25,8 +25,13 @@ args = sys.argv[1:]
 if "-c" in args:                      # the script's dependency check
     sys.exit(0)
 if "--describe" in args:              # the registry lookup
-    print("CFP_NEEDS_SERVER=0")
-    print("CFP_KIND=openai")
+    served = "qwen" in " ".join(args)
+    print(f"CFP_NEEDS_SERVER={{int(served)}}")
+    print("CFP_KIND=" + ("sglang_served" if served else "openai"))
+    print("CFP_TP=2")
+    print("CFP_CONTEXT_LENGTH=32768")
+    print("CFP_MEM_FRACTION=0.85")
+    print("CFP_EXTRA_ARGS=''")
     sys.exit(0)
 open({str(capture)!r}, "w").write(json.dumps(args))
 ''', encoding="utf-8")
@@ -62,3 +67,23 @@ def test_options_are_passed_through(stub):
     argv = json.loads(capture.read_text(encoding="utf-8"))
     assert "" not in argv
     assert "--limit" in argv and "5" in argv and "--no-resume" in argv
+
+
+def test_upload_only_needs_no_gpu_for_a_local_model(stub, tmp_path):
+    """Republishing a finished run must not require the hardware that produced
+    it: the results are on disk, and a GPU adds nothing to sending them."""
+    path, capture = stub
+    result = _run(path, "qwen3.8-27b", "--upload-only",
+                  "--hub-repo", "me/results")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "needs tp=" not in result.stderr
+    argv = json.loads(capture.read_text(encoding="utf-8"))
+    assert "--upload-only" in argv
+    assert "--hub-repo" in argv and "me/results" in argv
+
+
+def test_a_local_model_still_needs_a_gpu_when_it_is_actually_run(stub):
+    path, _ = stub
+    result = _run(path, "qwen3.8-27b")
+    assert result.returncode != 0
+    assert "needs tp=" in result.stderr or "no GPU here" in result.stderr

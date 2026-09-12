@@ -48,6 +48,9 @@
 #    --upload                publish the results to the Hugging Face Hub after
 #                            the run; local files are kept either way. Needs
 #                            HF_TOKEN (a write token) in .env
+#    --upload-only           publish what is already under the output root and
+#                            evaluate nothing -- no dataset, no model, no GPU.
+#                            For a run that finished but whose upload did not
 #    --dry-run-upload        run the publication checks, send nothing
 #    --hub-repo OWNER/NAME   the repository to publish to
 #    --public / --private    repository visibility (private by default)
@@ -150,6 +153,7 @@ mkdir -p logs cache
 
 CONFIG=configs/eval/models.yaml
 MODEL=""
+UPLOAD_ONLY=0
 OUTPUT=""
 EXTRA=()
 
@@ -162,6 +166,7 @@ while [[ $# -gt 0 ]]; do
     --local)       EXTRA+=(--local); shift ;;
     --no-resume)   EXTRA+=(--no-resume); shift ;;
     --upload)      EXTRA+=(--upload); shift ;;
+    --upload-only) EXTRA+=(--upload-only); UPLOAD_ONLY=1; shift ;;
     --dry-run-upload) EXTRA+=(--dry-run-upload); shift ;;
     --hub-repo)    EXTRA+=(--hub-repo "$2"); shift 2 ;;
     --public)      EXTRA+=(--public); shift ;;
@@ -216,9 +221,20 @@ if [[ " ${EXTRA[*]:-} " == *" --list "* ]]; then
   exec "$PY" -m cfp_eval.cli --config "$CONFIG" --list
 fi
 
-if [[ -z "$MODEL" ]]; then
+if [[ -z "$MODEL" && "$UPLOAD_ONLY" == "0" ]]; then
   echo "usage: $0 <model> [options]     ($0 --list to see the models)" >&2
   exit 2
+fi
+
+# Publishing results that already exist reads no dataset, loads no model and
+# needs no GPU. A run whose evaluation finished and whose upload did not should
+# not have to buy the hardware again to get a second chance at sending it.
+if [[ "$UPLOAD_ONLY" == "1" ]]; then
+  echo "============================================================"
+  echo "  publishing results under ${CFP_OUTPUT_ROOT:-the configured output root}"
+  echo "  job        : ${SLURM_JOB_ID:-interactive on $(hostname)}"
+  echo "============================================================"
+  exec "$PY" -m cfp_eval.cli --config "$CONFIG" ${EXTRA[@]+"${EXTRA[@]}"}
 fi
 
 # Ask the config what this model needs. Doing it here rather than duplicating

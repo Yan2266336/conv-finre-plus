@@ -34,6 +34,10 @@ def main() -> None:
                     help="make the repository public (private by default)")
     ap.add_argument("--private", dest="private", action="store_true",
                     default=None, help="make the repository private (default)")
+    ap.add_argument("--upload-only", action="store_true",
+                    help="publish the results already under output_root and "
+                         "evaluate nothing; for a run that finished but whose "
+                         "upload did not")
     ap.add_argument("--dry-run-upload", action="store_true",
                     help="run the pre-publication checks and report what would "
                          "be sent, without sending it")
@@ -69,6 +73,12 @@ def main() -> None:
         # variable rather than as several.
         print("CFP_EXTRA_ARGS=" + shlex.quote(str(serve.get("extra_args", ""))))
         return
+    # Nothing to evaluate, so nothing to read: no datasets, no models, no GPU.
+    # The point is a second chance at the publication, not a second run.
+    if args.upload_only:
+        _publish(cfg, args)
+        return
+
     patterns = args.condition or cfg.conditions
     repos = [] if args.local else (args.hub_dataset or cfg.hub_datasets)
     if repos:
@@ -112,20 +122,27 @@ def main() -> None:
             close()
 
     if args.upload or args.dry_run_upload:
-        from .hub import describe as describe_upload
-        from .hub import target_from_config, upload_results
+        _publish(cfg, args)
 
-        target = target_from_config(
-            cfg.hub,
-            {"repo_id": args.hub_repo, "private": args.private},
-        )
-        if target is None:
-            raise SystemExit(
-                "--upload needs a repository: set hub.repo_id in the config "
-                "or pass --hub-repo OWNER/NAME")
-        report = upload_results(
-            cfg.output_root, target, dry_run=args.dry_run_upload)
-        print(describe_upload(report, dry_run=args.dry_run_upload))
+
+def _publish(cfg, args) -> None:
+    from . import hub as hub_module
+    from .hub import describe as describe_upload
+    from .hub import target_from_config
+
+    target = target_from_config(
+        cfg.hub,
+        {"repo_id": args.hub_repo, "private": args.private},
+    )
+    if target is None:
+        raise SystemExit(
+            "publishing needs a repository: set hub.repo_id in the config "
+            "or pass --hub-repo OWNER/NAME")
+    # Looked up on the module rather than imported by name, so a test can stand
+    # in for it without the import having already bound the real one.
+    report = hub_module.upload_results(
+        cfg.output_root, target, dry_run=args.dry_run_upload)
+    print(describe_upload(report, dry_run=args.dry_run_upload))
 
 
 if __name__ == "__main__":

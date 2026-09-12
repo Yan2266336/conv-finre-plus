@@ -263,7 +263,7 @@ docs/running.md        how to run an evaluation, end to end
 docs/evaluation.md     the framework's internals
 docs/datasets.md       what each evaluation set measures
 configs/datasets/publish.yaml   which built set goes to which Hub repository
-tests/  tests_eval/    711 tests
+tests/  tests_eval/    717 tests
 ```
 
 ## Setting up
