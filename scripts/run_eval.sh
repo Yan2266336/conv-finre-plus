@@ -264,7 +264,21 @@ if [[ -n "${CFP_MODULES:-}" ]] && command -v module >/dev/null 2>&1; then
 fi
 # Putting the interpreter's bin back on PATH: `module load` rewrites PATH, and
 # the environment's own tools (ninja among them) disappear from it.
-export PATH="$(dirname "$PY"):$PATH"
+#
+# Asked of the interpreter rather than assumed from its path, because a venv
+# built with --system-site-packages has only python and pip in its own bin and
+# borrows every console script -- ninja included -- from the environment it was
+# built on. Taking just `dirname $PY` there finds no ninja and the run dies two
+# seconds in, having reported nothing about the model.
+PY_BINS=$("$PY" - <<'PROBE'
+import os, sys, sysconfig
+seen = [os.path.dirname(os.path.abspath(sys.executable)),
+        sysconfig.get_path("scripts"),
+        os.path.join(sys.base_prefix, "bin")]
+print(os.pathsep.join(dict.fromkeys(d for d in seen if d and os.path.isdir(d))))
+PROBE
+)
+export PATH="${PY_BINS:-$(dirname "$PY")}:$PATH"
 for tool in nvcc ninja; do
   command -v "$tool" >/dev/null || {
     echo "ERROR: $tool is not on PATH, and a local model cannot be served" >&2
