@@ -139,8 +139,17 @@ models:
     kind: sglang_served
     model: google/gemma-4-26B-A4B-it
     concurrency: 16
-    # SGLang 0.5.10 has no kernel for Gemma4ForConditionalGeneration; the
-    # transformers implementation does, and is slower but correct.
+    # SGLang 0.5.10 has no kernel for Gemma4ForConditionalGeneration, so it
+    # falls back to the transformers implementation -- which needs a
+    # transformers that knows `gemma4`, and the shared environment's 5.3.0 does
+    # not. Run this one against the venv built for it, which inherits the
+    # shared environment and overrides only that package, so the models that
+    # serve natively are not disturbed:
+    #
+    #   python -m venv --system-site-packages /path/to/cfp-gemma4
+    #   /path/to/cfp-gemma4/bin/pip install -U transformers
+    #   CFP_PYTHON=/path/to/cfp-gemma4/bin/python sbatch --export=ALL,CFP_PYTHON \
+    #     --gres=gpu:h100:2 scripts/run_eval.sh gemma-4-26b-a4b-it
     serve: {tp: 2, context_length: 65536, mem_fraction: 0.85,
             extra_args: "--model-impl transformers"}
 
