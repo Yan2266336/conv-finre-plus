@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -129,16 +130,60 @@ def read_map_names(path: str | Path) -> List[str]:
             if isinstance(v, dict) and v.get("real")]
 
 
-def contains_any_name(text: str, names: Iterable[str]) -> Optional[str]:
-    """The first real name appearing in `text`, matching parts as well.
+_WORD_LISTS = ("/usr/share/dict/words", "/usr/dict/words")
+_MIN_LONE_PART = 4
 
-    Given 'Ada Placeholder' this also catches a lone 'Ada', which is how a
-    model actually addresses someone.
+
+@lru_cache(maxsize=1)
+def _english_words() -> frozenset:
+    """Lowercase words of the system dictionary, for telling a name from prose."""
+    for path in _WORD_LISTS:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                return frozenset(w.strip().lower() for w in handle if w.strip())
+        except OSError:
+            continue
+    return frozenset()
+
+
+def distinctive_parts(full: str) -> List[str]:
+    """The pieces of a name that, alone, are evidence the person was named.
+
+    Not every piece is. Splitting 'Yueru He' and matching either half means the
+    English pronoun 'He' reads as a participant -- which is exactly what
+    happened: one 'He' in 966 records of a model's prose blocked the upload of a
+    finished run, for a name that was never there.
+
+    A piece counts only if it is long enough to be a name rather than a
+    syllable, and is not an ordinary English word. Short surnames -- He, Yan,
+    Han, Bin, Guo -- are therefore only ever matched as part of the full name,
+    which is the form a leak would actually take: the pseudonym substitution
+    replaces the whole name, so a piece on its own never reaches a model.
+    """
+    words = _english_words()
+    out = []
+    for part in re.split(r"\s+", str(full)):
+        if len(part) < _MIN_LONE_PART:
+            continue
+        if part.lower() in words:
+            continue
+        out.append(part)
+    return out
+
+
+def contains_any_name(text: str, names: Iterable[str]) -> Optional[str]:
+    """The first real name appearing in `text`.
+
+    The whole name always counts; a single piece of it counts only when that
+    piece is distinctive -- see `distinctive_parts`. Matching is
+    case-sensitive, because a name is capitalised and prose is not.
     """
     for full in names:
-        parts = [p for p in re.split(r"\s+", str(full)) if len(p) > 1]
-        if not parts:
+        full = str(full).strip()
+        if not full:
             continue
-        if re.search(r"\b(" + "|".join(map(re.escape, parts)) + r")\b", text):
+        candidates = [full] + distinctive_parts(full)
+        pattern = r"\b(" + "|".join(map(re.escape, candidates)) + r")\b"
+        if re.search(pattern, text):
             return full
     return None
