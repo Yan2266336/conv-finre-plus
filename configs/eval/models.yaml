@@ -64,7 +64,7 @@ resume: true
 # is read from. That file is found by searching upwards from wherever the run
 # started, so sbatch and an interactive shell read the same one.
 hub:
-  repo_id: "YanAdjeNole/tois-stock-recommendation-results"            # e.g. your-org/conv-finre-plus-results
+  repo_id: YanAdjeNole/conv-finre-plus-results
   private: true          # public repositories need `--public` as well
   repo_type: dataset
 
