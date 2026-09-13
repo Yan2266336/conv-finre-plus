@@ -139,19 +139,19 @@ models:
     kind: sglang_served
     model: google/gemma-4-26B-A4B-it
     concurrency: 16
-    # SGLang 0.5.10 has no kernel for Gemma4ForConditionalGeneration, so it
-    # falls back to the transformers implementation -- which needs a
-    # transformers that knows `gemma4`, and the shared environment's 5.3.0 does
-    # not. Run this one against the venv built for it, which inherits the
-    # shared environment and overrides only that package, so the models that
-    # serve natively are not disturbed:
+    # SGLang 0.5.18 (the environment on Bouchet) serves
+    # Gemma4ForConditionalGeneration natively, so the transformers fallback and
+    # the separate venv that 0.5.10 needed are gone. If an older SGLang is in
+    # use again, add `extra_args: "--model-impl transformers"` to `serve` and
+    # a transformers that knows `gemma4`.
     #
-    #   python -m venv --system-site-packages /path/to/cfp-gemma4
-    #   /path/to/cfp-gemma4/bin/pip install -U transformers
-    #   CFP_PYTHON=/path/to/cfp-gemma4/bin/python sbatch --export=ALL,CFP_PYTHON \
-    #     --gres=gpu:h100:2 scripts/run_eval.sh gemma-4-26b-a4b-it
-    serve: {tp: 2, context_length: 65536, mem_fraction: 0.85,
-            extra_args: "--model-impl transformers"}
+    # Its chat template defaults to thinking off; said explicitly so a template
+    # update cannot turn it on unnoticed.
+    max_tokens: 2048
+    extra:
+      extra_body:
+        chat_template_kwargs: {enable_thinking: false}
+    serve: {tp: 2, context_length: 65536, mem_fraction: 0.85}
 
   gpt-oss-120b:
     kind: sglang_served
@@ -165,7 +165,14 @@ models:
     kind: sglang_served
     model: mistralai/Mistral-Small-4-119B-2603
     concurrency: 16
-    # fp8 block-quantised, 242 GB.
+    # fp8 block-quantised, 242 GB (the `model-*.safetensors` half; the repo
+    # also ships the same weights as `consolidated-*`, which nothing reads).
+    # Its template takes reasoning_effort "none" or "high" and defaults to
+    # "none"; said explicitly for the same reason as gemma above.
+    max_tokens: 2048
+    extra:
+      extra_body:
+        chat_template_kwargs: {reasoning_effort: "none"}
     serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
 
   qwen3.5-122b-a10b:
@@ -173,12 +180,25 @@ models:
     model: Qwen/Qwen3.5-122B-A10B
     concurrency: 16
     # 122B total, 10B active. 250 GB of bf16.
+    # Thinks by default (the template opens a <think> block unless told not
+    # to); the same switch Qwen3.8 uses turns it off.
+    max_tokens: 2048
+    extra:
+      extra_body:
+        chat_template_kwargs: {enable_thinking: false}
     serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
 
   nemotron-3-super-120b:
     kind: sglang_served
     model: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16
     concurrency: 16
+    # Its template sets enable_thinking to True when the caller says nothing,
+    # so this one must be turned off explicitly or every answer is a
+    # derivation cut off at the budget.
+    max_tokens: 2048
+    extra:
+      extra_body:
+        chat_template_kwargs: {enable_thinking: false}
     serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
 
   step-3.5-flash:
@@ -186,7 +206,17 @@ models:
     model: stepfun-ai/Step-3.5-Flash
     concurrency: 16
     # 399 GB: the only one here that does not fit on four H100s at all.
-    serve: {tp: 4, context_length: 65536, mem_fraction: 0.90}
+    #
+    # Always thinks: its template ends the prompt with an open <think> and has
+    # no switch. Paying for it did not work -- at a 16384 budget on four H200s,
+    # 949 of 966 hist-full answers were still inside the reasoning when the
+    # budget ran out (12 h, content empty). So the prompt is rendered with a
+    # template of our own that closes the block at once, the way Qwen's
+    # `enable_thinking: false` does, and the answer is read as plain content.
+    # The path is relative to the project root, where run_eval.sh runs.
+    max_tokens: 2048
+    serve: {tp: 4, context_length: 65536, mem_fraction: 0.90,
+            extra_args: "--chat-template configs/eval/chat_templates/step-3.5-flash-nothink.jinja"}
 
   llama-3.1-8b-instruct:
     kind: sglang_served
