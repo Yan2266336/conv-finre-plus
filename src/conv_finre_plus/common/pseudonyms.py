@@ -149,16 +149,16 @@ def _english_words() -> frozenset:
 def distinctive_parts(full: str) -> List[str]:
     """The pieces of a name that, alone, are evidence the person was named.
 
-    Not every piece is. Splitting 'Yueru He' and matching either half means the
-    English pronoun 'He' reads as a participant -- which is exactly what
-    happened: one 'He' in 966 records of a model's prose blocked the upload of a
-    finished run, for a name that was never there.
+    Not every piece is. Split a name whose surname is also an ordinary word --
+    'Nadia Will', say -- and match either half, and every 'will' in a model's
+    prose reads as that person. That is not hypothetical: one such match in 966
+    records blocked the upload of a finished run, for a name never present.
 
     A piece counts only if it is long enough to be a name rather than a
-    syllable, and is not an ordinary English word. Short surnames -- He, Yan,
-    Han, Bin, Guo -- are therefore only ever matched as part of the full name,
-    which is the form a leak would actually take: the pseudonym substitution
-    replaces the whole name, so a piece on its own never reaches a model.
+    syllable, and is not an ordinary English word. Short or everyday surnames
+    are therefore only ever matched as part of the full name, which is the form
+    a leak would actually take: the pseudonym substitution replaces the whole
+    name, so a piece on its own never reaches a model.
     """
     words = _english_words()
     out = []

@@ -74,40 +74,40 @@ def test_a_missing_map_reads_as_no_names_not_an_error(tmp_path):
 
 
 def test_a_common_english_word_is_not_evidence_of_a_name():
-    """gpt-oss-120b reasons in prose, and one 'He' in 966 records was read as
-    the surname of 'Yueru He'. It blocked the upload of a finished run, and the
-    name it claimed to have found was never there."""
+    """A model reasoning in prose wrote one ordinary word that happened to be a
+    participant's surname, and it blocked the upload of a finished run for a
+    name that was never there."""
     from conv_finre_plus.common.pseudonyms import contains_any_name
 
-    text = "He wants tax optimization, maybe prefer qualified dividends (PG, VZ)"
-    assert contains_any_name(text, ["Yueru He"]) is None
+    text = "Will they want tax optimization? Prefer qualified dividends (PG, VZ)"
+    assert contains_any_name(text, ["Nadia Will"]) is None
 
 
 def test_the_full_name_is_always_evidence():
     from conv_finre_plus.common.pseudonyms import contains_any_name
 
-    assert contains_any_name("I think Yueru He would pick Amazon",
-                             ["Yueru He"]) == "Yueru He"
+    assert contains_any_name("I think Nadia Will would pick Amazon",
+                             ["Nadia Will"]) == "Nadia Will"
 
 
 def test_a_distinctive_given_name_alone_is_still_caught():
     """The point of matching parts: a model addresses someone by first name."""
     from conv_finre_plus.common.pseudonyms import contains_any_name
 
-    assert contains_any_name("Thanks Xueqing, given your goals",
-                             ["Xueqing Peng"]) == "Xueqing Peng"
-    assert contains_any_name("Zhuohan, that fits your risk appetite",
-                             ["Zhuohan Xie"]) == "Zhuohan Xie"
+    assert contains_any_name("Thanks Ferelith, given your goals",
+                             ["Ferelith Quintus"]) == "Ferelith Quintus"
+    assert contains_any_name("Okonkwo, that fits your risk appetite",
+                             ["Ada Okonkwo"]) == "Ada Okonkwo"
 
 
 def test_short_or_ordinary_parts_are_not_matched_alone():
     from conv_finre_plus.common.pseudonyms import contains_any_name
 
     for text, name in [
-        ("the bin is full", "Bin Xia"),
-        ("Han dynasty pottery", "Yi Han"),
-        ("a rose by any other name", "Rosie Guo"),
-        ("wang is not a name here", "Yan Wang"),
+        ("the long run matters more", "Zeno Long"),
+        ("in May the market turned", "Ora May"),
+        ("frank about the downside", "Ivy Frank"),
+        ("young portfolios can wait", "Ulf Young"),
     ]:
         assert contains_any_name(text, [name]) is None, f"{name} matched {text!r}"
 
@@ -115,4 +115,5 @@ def test_short_or_ordinary_parts_are_not_matched_alone():
 def test_case_is_respected_so_prose_is_not_mistaken_for_a_name():
     from conv_finre_plus.common.pseudonyms import contains_any_name
 
-    assert contains_any_name("the xueqing variable", ["Xueqing Peng"]) is None
+    assert contains_any_name("the ferelith variable",
+                             ["Ferelith Quintus"]) is None
