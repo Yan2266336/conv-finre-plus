@@ -7,7 +7,9 @@ import pytest
 from conv_finre_plus.analysis.runner import AnalysisRunner
 from conv_finre_plus.common.config import load_analysis_config
 
-HARNESS = "/gpfs/radev/home/yw937/inference/FinBen/results"
+# An archived harness run, wherever this machine keeps it. Absent is the
+# normal case away from the machine it was produced on, and these skip.
+HARNESS = os.environ.get("CFP_HARNESS_ROOT", "")
 needs_harness = pytest.mark.skipif(
     not os.path.isdir(HARNESS), reason="harness results not available")
 

@@ -51,7 +51,9 @@ sbatch scripts/run_eval.sh qwen3-8b
 ```
 
 `bash scripts/run_eval.sh --help` prints the full usage.
-**[docs/running.md](docs/running.md)** is the operating guide: where the data
+**[docs/new-cluster.md](docs/new-cluster.md)** is what to do to run this
+somewhere else: what to bring, what is machine-specific, and what has gone wrong
+before. **[docs/running.md](docs/running.md)** is the operating guide: where the data
 comes from (Hub or local), how to score a model, what a run writes, and how the
 results get published. **[docs/evaluation.md](docs/evaluation.md)** covers the
 framework's internals.
@@ -260,6 +262,7 @@ configs/               one directory per stage
 scripts/run_eval.sh    evaluate a model, hosted or local
 scripts/progress.sh    watch a generation run
 docs/running.md        how to run an evaluation, end to end
+docs/new-cluster.md    moving it to another machine
 docs/evaluation.md     the framework's internals
 docs/datasets.md       what each evaluation set measures
 configs/datasets/publish.yaml   which built set goes to which Hub repository

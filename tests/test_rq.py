@@ -19,7 +19,7 @@ from conv_finre_plus.common.preference import build_trajectory
 
 RAW = "data/market/multi_assets_20251017.json"
 TRAJ_DIR = "data/trajectories"
-HARNESS = "/gpfs/radev/home/yw937/inference/FinBen/results"
+HARNESS = os.environ.get("CFP_HARNESS_ROOT", "")
 
 needs_harness = pytest.mark.skipif(
     not os.path.isdir(HARNESS), reason="harness results not available")

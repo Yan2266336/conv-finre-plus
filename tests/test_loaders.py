@@ -12,7 +12,7 @@ from conv_finre_plus.analysis.loaders import (
 )
 
 CANDS = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
-REAL_ROOT = "/gpfs/radev/home/yw937/inference/FinBen/results/conv_finre"
+REAL_ROOT = os.path.join(os.environ.get("CFP_HARNESS_ROOT", ""), "conv_finre")
 
 needs_real = pytest.mark.skipif(
     not os.path.isdir(REAL_ROOT), reason="harness results not available")

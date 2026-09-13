@@ -83,3 +83,35 @@ def test_price_trend_must_be_non_empty():
     with pytest.raises(ValidationError):
         SnapshotEntry(mu=0.0, var=0.0, mdd=0.0, ret_7d=0.0, vol=0.0,
                       current_price=1.0, price_trend=[])
+
+
+def test_a_config_path_may_embed_an_environment_variable(tmp_path, monkeypatch):
+    """A machine-specific root has to come from the environment, and a path is
+    a prefix plus a fixed tail -- so whole-value substitution is not enough."""
+    from conv_finre_plus.common.config import load_analysis_config
+
+    monkeypatch.setenv("CFP_HARNESS_ROOT", "/somewhere/results")
+    path = tmp_path / "a.yaml"
+    path.write_text(
+        "run_name: t\noutput_dir: results\n"
+        "market_json_path: data/m.json\ntrajectories_dir: data/t\n"
+        "questionnaire_path: data/q.xlsx\n"
+        "harness_roots:\n  full: ${CFP_HARNESS_ROOT}/conv_finre\n",
+        encoding="utf-8")
+    cfg = load_analysis_config(path)
+    assert cfg.harness_roots["full"] == "/somewhere/results/conv_finre"
+
+
+def test_an_unset_variable_in_a_path_is_named_in_the_error(tmp_path, monkeypatch):
+    from conv_finre_plus.common.config import load_analysis_config
+
+    monkeypatch.delenv("CFP_HARNESS_ROOT", raising=False)
+    path = tmp_path / "a.yaml"
+    path.write_text(
+        "run_name: t\noutput_dir: results\n"
+        "market_json_path: data/m.json\ntrajectories_dir: data/t\n"
+        "questionnaire_path: data/q.xlsx\n"
+        "harness_roots:\n  full: ${CFP_HARNESS_ROOT}/conv_finre\n",
+        encoding="utf-8")
+    with pytest.raises(ValueError, match="CFP_HARNESS_ROOT"):
+        load_analysis_config(path)

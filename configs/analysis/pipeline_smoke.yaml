@@ -14,9 +14,13 @@ market_json_path: data/market/multi_assets_20251017.json
 trajectories_dir: data/trajectories
 questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
 
+# Where the lm-evaluation-harness wrote its output. Machine-specific, so it
+# comes from the environment rather than from this file:
+#
+#   export CFP_HARNESS_ROOT=/path/to/FinBen/results
 harness_roots:
-  full: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre
-  onboarding_only: /gpfs/radev/home/yw937/inference/FinBen/results/conv_finre_nohis
+  full: ${CFP_HARNESS_ROOT}/conv_finre
+  onboarding_only: ${CFP_HARNESS_ROOT}/conv_finre_nohis
 
 gain: exp_k3
 # The archived labels predate the five-view schema and carry no revealed_rank,

@@ -18,6 +18,8 @@
 # Modules to load before serving a local model. SGLang JIT-compiles kernels and
 # needs a real nvcc; on a cluster that is usually a module rather than a system
 # install. Leave unset where CUDA is already on PATH.
+# Run `module avail cuda` and use what your site actually provides; the
+# names below are one site's, not a requirement.
 # CFP_MODULES="CUDA/12.8.0 GCC/13.3.0"
 
 # Scheduler defaults, used when submitting.

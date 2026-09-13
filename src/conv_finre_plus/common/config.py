@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
-_ENV_PATTERN = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
+_ENV_PATTERN = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
 
 def _resolve_env(value: Any) -> Any:
@@ -25,17 +25,23 @@ def _resolve_env(value: Any) -> Any:
         return [_resolve_env(v) for v in value]
     if not isinstance(value, str):
         return value
-    match = _ENV_PATTERN.match(value.strip())
-    if not match:
+    if not _ENV_PATTERN.search(value):
         return value
-    name = match.group(1)
-    resolved = os.getenv(name)
-    if resolved is None:
-        raise ValueError(
-            f"config references ${{{name}}} but that environment variable is "
-            f"not set; put it in .env or export it"
-        )
-    return resolved
+
+    # Substituted wherever it appears, not only as the whole value: a
+    # machine-specific path is a root from the environment plus a fixed tail,
+    # and `${ROOT}/conv_finre` is the shape that actually occurs.
+    def _one(match: "re.Match") -> str:
+        name = match.group(1)
+        resolved = os.getenv(name)
+        if resolved is None:
+            raise ValueError(
+                f"config references ${{{name}}} but that environment variable "
+                f"is not set; put it in .env or export it"
+            )
+        return resolved
+
+    return _ENV_PATTERN.sub(_one, value)
 
 
 def _load_yaml(path: str | Path) -> Dict[str, Any]:
