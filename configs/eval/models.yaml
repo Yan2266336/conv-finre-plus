@@ -169,10 +169,19 @@ models:
     # also ships the same weights as `consolidated-*`, which nothing reads).
     # Its template takes reasoning_effort "none" or "high" and defaults to
     # "none"; said explicitly for the same reason as gemma above.
+    #
+    # min_tokens: at temperature 0 this model's first token is, for some
+    # prompts, end-of-turn -- the answer is a single EOS and the content is
+    # empty. 11% of hist-full and 77% of market_only came back that way, and
+    # re-sending the same prompt often got the ranking instead: EOS and "{"
+    # sit a hair apart and numerical noise picks one. Forbidding EOS for the
+    # first few tokens makes it start the answer it would otherwise have given
+    # (the diagnosis is in logs/mistral-diag-26181303.out).
     max_tokens: 2048
     extra:
       extra_body:
         chat_template_kwargs: {reasoning_effort: "none"}
+        min_tokens: 16
     serve: {tp: 4, context_length: 65536, mem_fraction: 0.88}
 
   qwen3.5-122b-a10b:
