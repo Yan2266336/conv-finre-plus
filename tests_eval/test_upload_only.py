@@ -78,6 +78,21 @@ def test_upload_only_needs_no_model(tmp_path, monkeypatch):
     assert seen["call"][1] == "me/results"
 
 
+def test_output_root_follows_the_launcher_override(tmp_path, monkeypatch):
+    """`run_eval.sh --output PATH` exports CFP_OUTPUT_ROOT and nothing else.
+
+    It used to be read by nobody: the option changed no directory, and an
+    upload-only run meant to publish a hand-picked subset sent the configured
+    root instead -- a partial run's file among them.
+    """
+    other = tmp_path / "elsewhere" / "cond" / "m"
+    other.mkdir(parents=True)
+    (other / "samples_cfp.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("CFP_OUTPUT_ROOT", str(tmp_path / "elsewhere"))
+    seen = _run(["--config", str(_config(tmp_path)), "--upload-only"], monkeypatch)
+    assert seen["call"][0] == str(tmp_path / "elsewhere")
+
+
 def test_upload_only_without_a_repository_says_so(tmp_path, monkeypatch):
     _results(tmp_path)
     with pytest.raises(SystemExit, match="repository"):
