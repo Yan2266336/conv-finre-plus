@@ -97,3 +97,47 @@ def test_to_frame_of_an_empty_list_has_the_right_columns():
         "final_rank", "json_valid", "perm_valid", "labels", "condition",
         "harness_metrics",
     ]
+
+
+TEN = ["AMZN", "JPM", "LIN", "MMM", "MRK", "PG", "SPG", "TSLA", "VZ", "XOM"]
+RANKED = ["LIN", "PG", "VZ", "JPM", "MRK", "SPG", "XOM", "MMM", "AMZN", "TSLA"]
+
+
+def test_a_ranking_under_another_key_is_still_a_ranking():
+    """gemma-3 answered with `ranked_stocks` and a correct permutation. Reading
+    only `final_rank` threw away 966 usable answers and scored the model zero."""
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    text = ('upper bound:\n```json\n{"user_risk_preference": "Conservative",\n'
+            ' "rationale": "...", "ranked_stocks": %s}\n```' % json.dumps(RANKED))
+    assert parse_final_rank(text, TEN) == RANKED
+
+
+def test_a_key_that_does_not_name_a_ranking_is_not_read_as_one():
+    """The prompt lists the candidates; a model echoing them back has not
+    answered, and reading any list at all would score that echo."""
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    text = json.dumps({"candidates": TEN, "note": "I cannot rank these"})
+    assert parse_final_rank(text, TEN) is None
+
+
+def test_the_strict_key_still_wins_when_both_are_present():
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    text = json.dumps({"ranked_stocks": TEN, "final_rank": RANKED})
+    assert parse_final_rank(text, TEN) == RANKED
+
+
+def test_a_partial_list_is_refused_however_it_is_labelled():
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    assert parse_final_rank(json.dumps({"ranking": RANKED[:5]}), TEN) is None
+    assert parse_final_rank(json.dumps({"ranking": RANKED + ["AMZN"]}), TEN) is None
+
+
+def test_prose_around_a_ranking_object_is_tolerated():
+    from conv_finre_plus.analysis.loaders import parse_final_rank
+
+    text = f"Here is my answer.\n{json.dumps({'order': RANKED})}\nHope that helps."
+    assert parse_final_rank(text, TEN) == RANKED

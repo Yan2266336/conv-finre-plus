@@ -84,3 +84,38 @@ def test_prompt_text_labels_each_role():
     ])
     assert "[ADVISOR]" in text and "[USER]" in text
     assert text.index("[ADVISOR]") < text.index("[USER]")
+
+
+def _instruction(mode):
+    from conv_finre_plus.common.schemas import SnapshotEntry
+    from conv_finre_plus.datasets.instructions import build_step_instruction
+
+    snap = {t: SnapshotEntry(mu=0.01, var=0.02, mdd=0.03, ret_7d=0.02, vol=0.1,
+                             current_price=100.0, price_trend=[1.0] * 7)
+            for t in ["AMZN", "TSLA"]}
+    return build_step_instruction(snap, ["AMZN", "TSLA"], step=3, date="2026-01-01",
+                                  history_mode=mode)["content"]
+
+
+def test_the_market_only_task_does_not_invoke_an_absent_conversation():
+    """market_only supplies no onboarding, so an instruction telling the model
+    to use 'the onboarding conversation above' asks for something not there.
+    Seven of the nine worst parse rates in the benchmark sat on the two
+    conditions that shared this wording."""
+    text = _instruction("market_only")
+    assert "onboarding conversation above" not in text
+    # and says what is true instead: that it was given nothing about the person
+    assert "NOT been given any conversation" in text
+    assert "Do NOT invent a user profile" in text
+
+
+def test_the_onboarding_only_task_still_names_the_conversation_it_has():
+    text = _instruction("onboarding_only")
+    assert "onboarding conversation above" in text
+
+
+def test_both_short_conditions_ask_for_the_same_output_shape():
+    a, b = _instruction("market_only"), _instruction("onboarding_only")
+    for text in (a, b):
+        assert '"final_rank"' in text
+        assert "permutation of the candidate list" in text

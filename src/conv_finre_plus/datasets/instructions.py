@@ -10,6 +10,7 @@ from typing import Dict, List
 from ..common.schemas import SnapshotEntry
 from .render import format_market_snapshot
 
+_ONBOARDING_ONLY_MODES = {"onboarding_only"}
 _NO_HISTORY_MODES = {"market_only", "onboarding_only"}
 
 _FULL_TASK = """You are a personalized investment advisor.
@@ -45,6 +46,18 @@ Important:
 - Use only the onboarding information to infer the user's preferences."""
 
 
+_MARKET_ONLY_TASK = """You are a personalized investment advisor.
+
+Task:
+You have NOT been given any conversation with this user -- no onboarding, no
+prior decisions, nothing about them at all. Using only the current 7-day market
+snapshot, produce a ranked list of ALL candidate stocks from best to worst.
+
+Important:
+- Do NOT invent a user profile or claim to know this user's preferences.
+- Rank on the market data alone."""
+
+
 def build_step_instruction(
     snapshot: Dict[str, SnapshotEntry],
     tickers: List[str],
@@ -53,7 +66,18 @@ def build_step_instruction(
     history_mode: str,
 ) -> Dict[str, str]:
     no_history = history_mode in _NO_HISTORY_MODES
-    task = _NO_HISTORY_TASK if no_history else _FULL_TASK
+    # market_only and onboarding_only used to share one wording, written for
+    # onboarding_only: "Based ONLY on the onboarding conversation above". In
+    # market_only there is no onboarding above and no conversation of any kind,
+    # so the instruction asked for something the prompt did not supply -- and
+    # seven of the nine worst parse rates in the benchmark landed on those two
+    # conditions.
+    if history_mode in _ONBOARDING_ONLY_MODES:
+        task = _NO_HISTORY_TASK
+    elif no_history:
+        task = _MARKET_ONLY_TASK
+    else:
+        task = _FULL_TASK
     header = (
         f"Current market snapshot (7-day window) at step {step}"
         + (f" on {date}" if date else "")

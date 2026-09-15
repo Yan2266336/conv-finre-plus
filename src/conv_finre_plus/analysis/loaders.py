@@ -62,6 +62,10 @@ def _strip_fences(text: str) -> str:
     return re.sub(r"\s*```$", "", out).strip()
 
 
+# A key whose name says the value is an ordering of the candidates.
+_RANKING_KEY = re.compile(r"rank|order", re.IGNORECASE)
+
+
 def parse_final_rank(text: str, candidates: Sequence[str]) -> Optional[List[str]]:
     """Extract a candidate permutation from a model response, or None."""
     body = _strip_fences(text)
@@ -79,18 +83,35 @@ def parse_final_rank(text: str, candidates: Sequence[str]) -> Optional[List[str]
             except json.JSONDecodeError:
                 obj = None
 
-    ranking: Optional[List[str]] = None
-    if isinstance(obj, dict) and isinstance(obj.get("final_rank"), list):
-        ranking = [str(t).strip().upper() for t in obj["final_rank"]]
-    elif isinstance(obj, list):
-        ranking = [str(t).strip().upper() for t in obj]
+    wanted = sorted(c.upper() for c in candidates)
 
-    if ranking is None:
+    def _permutation(value: Any) -> Optional[List[str]]:
+        if not isinstance(value, list):
+            return None
+        out = [str(t).strip().upper() for t in value]
+        return out if sorted(out) == wanted else None
+
+    if isinstance(obj, dict):
+        # The asked-for key first, so a response that answers as instructed is
+        # never read through a fallback.
+        ranking = _permutation(obj.get("final_rank"))
+        if ranking is not None:
+            return ranking
+        # Then any key that names a ranking. Models do answer correctly under
+        # their own schema -- `ranked_stocks`, `order` -- and discarding those
+        # scores a model zero for a ranking it actually produced. The key has
+        # to name a ranking, not merely hold a list: the prompt gives the
+        # candidates, and reading any list at all would score an echo of them
+        # as an answer.
+        for key, value in obj.items():
+            if not _RANKING_KEY.search(str(key)):
+                continue
+            ranking = _permutation(value)
+            if ranking is not None:
+                return ranking
         return None
-    wanted = [c.upper() for c in candidates]
-    if sorted(ranking) != sorted(wanted):
-        return None
-    return ranking
+
+    return _permutation(obj)
 
 
 def load_samples(
