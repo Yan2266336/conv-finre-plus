@@ -180,14 +180,39 @@ See [evaluation.md](evaluation.md) for the rest.
 
 ## Two things to know before trusting a number
 
-**The `market_only` instruction is written for the wrong condition.** It and
-`onboarding_only` share one wording — *"Based ONLY on the onboarding
-conversation above"* — and in `market_only` there is no onboarding above: the
-record is the instruction and nothing else, so the prompt asks for something it
-does not supply. The condition is still a floor and every model has met the
-same prompt, so the comparisons hold; but the score is a score on a slightly
-incoherent prompt. Changing the wording now would break comparability with the
-runs already made, so it is left alone and recorded here.
+**The `market_only` instruction was written for the wrong condition — fixed in
+the datasets, not yet in the results.** It and `onboarding_only` shared one
+wording — *"Based ONLY on the onboarding conversation above"* — and a
+`market_only` record has no onboarding above it, or anything else. Seven of the
+nine worst parse rates across 342 model-condition cells fell on those two
+conditions.
+
+`market_only` now says it has been given no conversation with this user. Only
+`hist-market_only` changed, in both dataset repositories; the other sixteen
+configs are byte-identical.
+
+| | revision | `hist-market_only` prompt |
+|---|---|---|
+| `YanAdjeNole/conv-finre-plus` | `33153ea2` | the old, incoherent wording |
+| | `8a01fc1b` and later | fixed |
+| `YanAdjeNole/conv-finre-plus-single-agent` | `468cd848` | old |
+| | `7324126b` and later | fixed |
+
+**`YanAdjeNole/conv-finre-plus-results` still holds `market_only` answers to the
+old prompt** for every model, in both arms. They remain reproducible against the
+old revisions above, but they do not match what the dataset repositories now
+serve. Re-run that condition before reporting it, and do not resume onto the old
+answers: resume matches on record id, the ids did not change, and the old
+answers would be accepted as done.
+
+**Two models cannot answer `hist-contradictory`.** gemma-3-12b-it and
+gemma-3-27b-it return 0 of 966 parseable rankings there: empty responses,
+repetition loops, and continuations of the transcript instead of an answer.
+The prompt is not at fault — it is structurally identical to `hist-recent_3`,
+which both models answer — and decoding is greedy, so a re-run reproduces it
+exactly. These are reported as format failures, not as scores: excluded from
+that condition's cross-model mean, which is taken over 17 models, and stated as
+failures wherever the condition appears.
 
 **Three condition file names exist in two directories at once.**
 
