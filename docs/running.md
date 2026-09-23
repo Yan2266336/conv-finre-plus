@@ -129,6 +129,20 @@ bash scripts/run_eval.sh deepseek-v4-flash
 
 Keys come from `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`).
 
+### Hosted on Azure AI Foundry
+
+```bash
+bash scripts/run_eval.sh claude-sonnet-4-5-foundry
+```
+
+Foundry uses two env vars shared across every deployment on the resource:
+`ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_RESOURCE` (the resource
+name — the URL `https://<resource>.services.ai.azure.com/anthropic` is built
+from it). A model registered with `kind: azure_foundry_anthropic` in
+`configs/eval/models.yaml` uses these by default; a per-model override
+(`api_key_env`, `resource_env`, `base_url`, `api_version`) is there for
+shared resources or a proxy in front.
+
 ### Local
 
 ```bash
@@ -159,6 +173,18 @@ my-model:
   base_url: https://api.provider.com/v1
   api_key_env: MY_PROVIDER_KEY     # the variable's name; the value lives in .env
   concurrency: 8
+```
+
+Claude on Azure AI Foundry:
+
+```yaml
+my-foundry-claude:
+  kind: azure_foundry_anthropic
+  model: claude-sonnet-4-5         # the deployment name in the Foundry resource
+  concurrency: 4
+  # api_key_env / resource_env / base_url / api_version are all optional
+  # overrides; the defaults read ANTHROPIC_FOUNDRY_API_KEY and
+  # ANTHROPIC_FOUNDRY_RESOURCE from .env and build the URL from the resource.
 ```
 
 Local:

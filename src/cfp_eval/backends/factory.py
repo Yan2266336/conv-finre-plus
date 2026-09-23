@@ -76,10 +76,14 @@ def build_backend(spec: Dict[str, Any]) -> Backend:
     if kind == "anthropic":
         from .api import AnthropicBackend
         return AnthropicBackend(model=model, **spec)
+    if kind == "azure_foundry_anthropic":
+        from .api import AzureFoundryAnthropicBackend
+        return AzureFoundryAnthropicBackend(model=model, **spec)
     if kind == "echo":
         from .local import EchoBackend
         return EchoBackend(model=model, **spec)
     raise ValueError(
         f"unknown backend kind {kind!r}; expected one of sglang_served, vllm, "
-        "sglang, openai, openai_compatible, anthropic, echo"
+        "sglang, openai, openai_compatible, anthropic, "
+        "azure_foundry_anthropic, echo"
     )

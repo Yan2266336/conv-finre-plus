@@ -64,7 +64,7 @@ resume: true
 # is read from. That file is found by searching upwards from wherever the run
 # started, so sbatch and an interactive shell read the same one.
 hub:
-  repo_id: "YanAdjeNole/tois-stock-recommendation-results"            # e.g. your-org/conv-finre-plus-results
+  repo_id: "YanAdjeNole/conv-finre-plus-results"
   private: true          # public repositories need `--public` as well
   repo_type: dataset
 
@@ -97,6 +97,43 @@ models:
     # how many are in flight rather than by the model. Measured on 128 records
     # of hist-full: 7.3/min at 8, 19/min at 32, 37/min at 64.
     concurrency: 64
+
+  # -------------------------------------------- Claude on Azure AI Foundry --
+  # `model` is the deployment name in the Foundry resource, not an
+  # anthropic.com model id: whatever the deployment was called when it was
+  # created. Auth is one key (ANTHROPIC_FOUNDRY_API_KEY) and one resource name
+  # (ANTHROPIC_FOUNDRY_RESOURCE) shared across every deployment on it, so a
+  # new model here is one line.
+  claude-sonnet-4-5-foundry:
+    kind: azure_foundry_anthropic
+    model: claude-sonnet-4-5
+    concurrency: 4
+
+  claude-haiku-4-5-foundry:
+    kind: azure_foundry_anthropic
+    model: claude-haiku-4-5
+    concurrency: 4
+
+  claude-opus-4-7-foundry:
+    kind: azure_foundry_anthropic
+    model: claude-opus-4-7
+    concurrency: 8
+
+  # --------------------------------------------- GPT on Azure AI Foundry --
+  # Project-scoped OpenAI-compatible endpoint. The Foundry api key is accepted
+  # as a Bearer token, so `kind: openai_compatible` works with no code change.
+  # Luna is a reasoning model: temperature must be the model's default (1, not
+  # 0), and the visible answer is what is left after the reasoning has spent
+  # the budget -- give it enough room. `max_completion_tokens` is what the SDK
+  # sends already, so no other change is needed.
+  gpt-5.6-luna-foundry:
+    kind: openai_compatible
+    model: gpt-5.6-luna
+    base_url: https://ai-lq62-author-data-disambiguation.services.ai.azure.com/api/projects/proj-lq62-author-data-disambiguation/openai/v1
+    api_key_env: ANTHROPIC_FOUNDRY_API_KEY
+    concurrency: 8
+    temperature: ~          # luna rejects 0.0; only its default is accepted
+    max_tokens: 4096        # reasoning + answer
 
   # ----------------------------------------------------------------- local --
   # `tp` must match the GPU count the job asks for: run_eval.sh checks this and

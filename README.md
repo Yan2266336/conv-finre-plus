@@ -155,6 +155,19 @@ my-model:
   concurrency: 8
 ```
 
+Claude on Azure AI Foundry:
+
+```yaml
+my-foundry-claude:
+  kind: azure_foundry_anthropic
+  model: claude-sonnet-4-5       # the deployment name in the Foundry resource
+  concurrency: 4
+  # Reads ANTHROPIC_FOUNDRY_API_KEY and ANTHROPIC_FOUNDRY_RESOURCE from .env;
+  # the URL https://<resource>.services.ai.azure.com/anthropic is built from
+  # the resource name. Override with base_url / api_key_env / resource_env /
+  # api_version when a proxy or a shared resource needs different values.
+```
+
 Served locally:
 
 ```yaml
