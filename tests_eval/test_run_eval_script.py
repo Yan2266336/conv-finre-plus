@@ -87,3 +87,16 @@ def test_a_local_model_still_needs_a_gpu_when_it_is_actually_run(stub):
     result = _run(path, "qwen3.8-27b")
     assert result.returncode != 0
     assert "needs tp=" in result.stderr or "no GPU here" in result.stderr
+
+
+def test_output_actually_moves_where_results_go(tmp_path, monkeypatch):
+    """`--output` exported CFP_OUTPUT_ROOT and nothing read it, so every run
+    still wrote -- and uploaded -- under outputs/cfp_eval."""
+    from cfp_eval.config import load_eval_config
+
+    cfg_path = tmp_path / "m.yaml"
+    cfg_path.write_text("run_name: t\noutput_root: outputs/cfp_eval\n", encoding="utf-8")
+    monkeypatch.setenv("CFP_OUTPUT_ROOT", str(tmp_path / "elsewhere"))
+    assert load_eval_config(cfg_path).output_root == str(tmp_path / "elsewhere")
+    monkeypatch.delenv("CFP_OUTPUT_ROOT")
+    assert load_eval_config(cfg_path).output_root == "outputs/cfp_eval"

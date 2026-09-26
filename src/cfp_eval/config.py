@@ -92,4 +92,11 @@ def load_eval_config(path: str | Path) -> EvalRunConfig:
 
     load_dotenv_file()
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return EvalRunConfig(**_resolve(raw))
+    cfg = EvalRunConfig(**_resolve(raw))
+    # scripts/run_eval.sh --output sets this; the run, the resume and the
+    # upload all follow it, so a separate experiment can be kept and
+    # published apart from everything else under outputs/cfp_eval.
+    override = os.environ.get("CFP_OUTPUT_ROOT")
+    if override:
+        cfg.output_root = override
+    return cfg
