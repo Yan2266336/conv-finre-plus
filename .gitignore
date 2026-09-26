@@ -29,3 +29,8 @@ logs/
 # OS
 .DS_Store
 scripts/site.sh
+
+# Manuscript drafts are kept locally and never committed: they can carry
+# names from the study, and one was pushed by accident in ea6c5d0.
+docs/*.docx
+docs/*.pdf
