@@ -181,7 +181,7 @@ See [evaluation.md](evaluation.md) for the rest.
 ## Two things to know before trusting a number
 
 **The `market_only` instruction was written for the wrong condition — fixed in
-the datasets, not yet in the results.** It and `onboarding_only` shared one
+the datasets and re-run in the results.** It and `onboarding_only` shared one
 wording — *"Based ONLY on the onboarding conversation above"* — and a
 `market_only` record has no onboarding above it, or anything else. Seven of the
 nine worst parse rates across 342 model-condition cells fell on those two
@@ -198,12 +198,12 @@ configs are byte-identical.
 | `YanAdjeNole/conv-finre-plus-single-agent` | `468cd848` | old |
 | | `7324126b` and later | fixed |
 
-**`YanAdjeNole/conv-finre-plus-results` still holds `market_only` answers to the
-old prompt** for every model, in both arms. They remain reproducible against the
-old revisions above, but they do not match what the dataset repositories now
-serve. Re-run that condition before reporting it, and do not resume onto the old
-answers: resume matches on record id, the ids did not change, and the old
-answers would be accepted as done.
+**All 19 models have been re-run on the fixed `hist-market_only`**, in both arms,
+and `YanAdjeNole/conv-finre-plus-results` holds those answers (checked
+2026-09-25: every model's two market_only files differ from the pre-fix
+revision `7b88fd54`, finished after the fix, and agree with each other across
+arms). The pre-fix answers for the three models run on this cluster are kept
+under `outputs/cfp_eval_archive/market_only_old_prompt/`.
 
 **Two models cannot answer `hist-contradictory`.** gemma-3-12b-it and
 gemma-3-27b-it return 0 of 966 parseable rankings there: empty responses,
