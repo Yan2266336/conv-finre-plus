@@ -77,3 +77,73 @@ def test_paired_arms_are_symmetric_around_the_baseline():
     up = intervened_questionnaire_score(BASE, "vol_tol_up")
     down = intervened_questionnaire_score(BASE, "vol_tol_down")
     assert (up - base) == pytest.approx(base - down)
+
+
+# ---- structured profile in the prompt ---------------------------------------
+# An intervention has to reach the model to be measured. The profile is shown
+# as a structured block; the paired control ("profile") shows the same block
+# with the participant's real values, so the only difference between an arm
+# and its control is the one edited line.
+
+from conv_finre_plus.common.schemas import SnapshotEntry
+from conv_finre_plus.datasets.instructions import build_step_instruction
+from conv_finre_plus.datasets.counterfactual import profile_block, applied_shift
+
+SCORES = {"risk_attitude": 1/3, "crash_reaction": 2/3, "emergency_fund": 0.4,
+          "financial_literacy": 0.5, "investment_experience": 0.2}
+
+
+def _instruction(profile=None):
+    snap = {t: SnapshotEntry(mu=.01, var=.02, mdd=.03, ret_7d=.02, vol=.1,
+                             current_price=100., price_trend=[1.] * 7)
+            for t in ("AMZN", "TSLA")}
+    return build_step_instruction(snap, ["AMZN", "TSLA"], 3, "2026-01-01", "full",
+                                  profile=profile)["content"]
+
+
+def test_no_profile_leaves_the_instruction_untouched():
+    """Every existing dataset must rebuild byte for byte."""
+    assert "questionnaire profile" not in _instruction().lower()
+
+
+def test_the_control_shows_the_real_values():
+    text = _instruction(profile_block(SCORES, "profile"))
+    assert "Risk attitude" in text and "0.33" in text and "0.67" in text
+
+
+def test_an_intervention_changes_exactly_one_line_of_the_block():
+    control = profile_block(SCORES, "profile").splitlines()
+    edited = profile_block(SCORES, "vol_tol_up").splitlines()
+    changed = [(a, b) for a, b in zip(control, edited) if a != b]
+    assert len(changed) == 1
+    assert "Risk attitude" in changed[0][1] and "0.67" in changed[0][1]
+
+
+def test_every_scale_says_what_its_ends_mean():
+    for line in profile_block(SCORES, "profile").splitlines()[1:]:
+        assert "0 =" in line and "1 =" in line, line
+
+
+def test_a_clipped_shift_is_reported_as_no_change():
+    at_top = dict(SCORES, risk_attitude=1.0)
+    s = applied_shift(at_top, "vol_tol_up")
+    assert s["item"] == "risk_attitude" and s["delta"] == 0.0 and s["noop"]
+    s = applied_shift(SCORES, "vol_tol_up")
+    assert abs(s["delta"] - 0.34) < 1e-9 and not s["noop"]
+
+
+def test_the_control_is_neither_an_edit_nor_a_direction():
+    assert expected_direction("profile") == 0
+    assert apply_intervention(SCORES, "profile") == SCORES
+    assert applied_shift(SCORES, "profile")["delta"] == 0.0
+
+
+def test_scale_ends_use_the_survey_s_own_extreme_answers():
+    """The top risk-attitude answer in the survey is 'fairly cautious but willing
+    to assume some risks', not a risk-seeking one. Labelling that end as
+    comfortable with risk would tell the model the scale reaches further than
+    the questionnaire does, and misstate what 'vol_tol_up' means."""
+    line = next(l for l in profile_block(SCORES, "profile").splitlines()
+                if l.startswith("- Risk attitude"))
+    assert "very risk averse" in line and "fairly cautious" in line
+    assert "comfortable taking risk" not in line

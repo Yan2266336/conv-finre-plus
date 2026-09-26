@@ -46,6 +46,10 @@ def config_name(condition: Dict[str, Any], base: Optional[Dict[str, Any]]) -> st
         differing = [a for a in AXES if condition.get(a) != base.get(a)]
         if differing:
             return "__".join(f"{_SLUG_PREFIX[a]}-{condition[a]}" for a in differing)
+    # A baseline that carries an intervention setting is named by it: the
+    # profile control must not share a name with a plain `hist-full`.
+    if condition.get("counterfactual", "none") != "none":
+        return f"cf-{condition['counterfactual']}"
     return f"hist-{condition['history']}"
 
 

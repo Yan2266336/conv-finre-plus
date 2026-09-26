@@ -114,3 +114,38 @@ def test_write_jsonl_roundtrips(inputs, tmp_path):
     loaded = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert len(loaded) == len(records)
     assert loaded[0]["id"] == records[0]["id"]
+
+
+def test_the_profile_control_shows_the_block_and_the_default_does_not(inputs):
+    plain = build_condition_records(inputs, baseline())
+    control = build_condition_records(inputs, baseline(counterfactual="profile"))
+    assert "questionnaire profile" not in plain[0]["prompt"]
+    assert "questionnaire profile" in control[0]["prompt"]
+
+
+def test_an_intervention_differs_from_its_control_in_one_line(inputs):
+    control = build_condition_records(inputs, baseline(counterfactual="profile"))
+    arm = build_condition_records(inputs, baseline(counterfactual="vol_tol_up"))
+    a, b = control[0]["prompt"].splitlines(), arm[0]["prompt"].splitlines()
+    assert len(a) == len(b)
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    assert len(diff) == 1 and "Risk attitude" in diff[0][1]
+
+
+def test_each_record_says_what_the_intervention_did(inputs):
+    arm = build_condition_records(inputs, baseline(counterfactual="dd_aversion_up"))
+    shift = arm[0]["meta"]["intervention"]
+    assert shift["item"] == "crash_reaction"
+    assert abs(shift["delta"] + 0.34) < 1e-9 and shift["noop"] is False
+    control = build_condition_records(inputs, baseline(counterfactual="profile"))
+    assert control[0]["meta"]["intervention"]["noop"] is True
+
+
+def test_intervention_records_pass_the_leakage_gate(inputs):
+    cond = baseline(counterfactual="horizon_up")
+    assert check_records(build_condition_records(inputs, cond), cond) == []
+
+
+def test_conditions_without_an_intervention_carry_no_intervention_field(inputs):
+    """Keeps every previously built dataset byte-identical on rebuild."""
+    assert "intervention" not in build_condition_records(inputs, baseline())[0]["meta"]

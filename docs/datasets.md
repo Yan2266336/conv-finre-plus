@@ -68,6 +68,34 @@ name that slipped through the substitution would be downloadable by everyone
 the repository is ever shared with. Repositories are private unless the config
 says otherwise.
 
+## RQ5 profile interventions: `cfp_counterfactual`
+
+Built from the main condition — multi-agent conversations, full history,
+informed prior, signed fit, primary utility — with one addition: a structured
+questionnaire profile in the task instruction, five risk items on a 0–1 scale,
+each with both ends named in the survey's own wording.
+
+| Config | Profile shown to the model |
+|---|---|
+| `cf-profile` | the participant's real values — **the paired control** |
+| `cf-vol_tol_up` / `cf-vol_tol_down` | risk attitude ± 0.34 |
+| `cf-dd_aversion_up` / `cf-dd_aversion_down` | crash reaction ∓ 0.34 (more / less drawdown averse) |
+| `cf-horizon_up` / `cf-horizon_down` | emergency cash cushion ± 0.34 |
+
+Each arm differs from `cf-profile` in exactly one line of the prompt, checked
+record by record. Compare arms with `cf-profile`, never with the main
+dataset's `hist-full`: that one has no profile block, so the difference would
+include the effect of adding one.
+
+Shifts are clipped to [0, 1]. A participant already at the edge is not moved,
+and `meta.intervention.noop` marks those records; they are not interventions and
+belong outside the directional analysis. At the edge: 16 of 42 for
+`vol_tol_up`, 13 for `horizon_up`, 5 each for the two crash-reaction arms and
+`vol_tol_down`, none for `horizon_down`.
+
+Seven distinct prompt sets, so 7 × 966 inferences per model; none share
+answers.
+
 ## What a record is
 
 One decision point: the conversation up to step *t−1*, the 7-day market

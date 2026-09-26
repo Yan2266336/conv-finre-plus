@@ -64,6 +64,7 @@ def build_step_instruction(
     step: int,
     date: str,
     history_mode: str,
+    profile: str | None = None,
 ) -> Dict[str, str]:
     no_history = history_mode in _NO_HISTORY_MODES
     # market_only and onboarding_only used to share one wording, written for
@@ -86,10 +87,13 @@ def build_step_instruction(
         else "Current market snapshot (7-day window):"
     )
 
+    # Only the profile interventions carry a structured profile; everything
+    # else renders exactly as before, so existing datasets rebuild byte for byte.
+    profile_section = f"{profile}\n\n" if profile else ""
     content = f"""
 {task}
 
-Candidates (must include all, exactly once):
+{profile_section}Candidates (must include all, exactly once):
 {tickers}
 
 {header}

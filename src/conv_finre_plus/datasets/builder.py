@@ -10,7 +10,7 @@ from ..common.market import MarketTape
 from ..common.preference import ChoiceObservation
 from ..common.schemas import Conversation
 from .conditions import Condition
-from .counterfactual import intervened_questionnaire_score
+from .counterfactual import applied_shift, intervened_questionnaire_score, profile_block
 from .history import HistoryContext, build_history_messages, pick_wrong_user
 from .instructions import build_step_instruction
 from .labels import LabelBuilder
@@ -63,6 +63,15 @@ def build_condition_records(
             },
         )
 
+        # Profile interventions are shown to the model as a structured block;
+        # the "profile" control carries the same block unedited. "none" shows no
+        # block, so every existing condition renders exactly as it did.
+        risk = inputs.risk_scores.get(user_id, {})
+        profile = (None if condition.counterfactual == "none"
+                   else profile_block(risk, condition.counterfactual))
+        shift = (None if condition.counterfactual == "none"
+                 else applied_shift(risk, condition.counterfactual))
+
         for step_record in conversation.steps:
             step = step_record.step
             messages = list(
@@ -73,6 +82,7 @@ def build_condition_records(
                 build_step_instruction(
                     tape.snapshot(step), tickers, step,
                     tape.date_of(step), condition.history,
+                    profile=profile,
                 )
             ]
             record = {
@@ -107,6 +117,8 @@ def build_condition_records(
                     ),
                 },
             }
+            if shift is not None:
+                record["meta"]["intervention"] = shift
             record["prompt"] = messages_to_prompt_text(messages)
             records.append(record)
 

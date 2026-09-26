@@ -50,3 +50,16 @@ datasets:
       A byte-for-byte reproduction of `TheFinAI/conv-finre` from the rewritten
       pipeline -- same ids, same prompts, same shared labels -- as evidence
       that the rewrite did not change the data. Not for reporting.
+
+  - run: cfp_counterfactual
+    repo: conv-finre-plus-counterfactual
+    baseline_from: configs/datasets/cfp_counterfactual.yaml
+    description: >-
+      RQ5 controlled profile interventions on the main condition (multi-agent
+      conversations, full history). Every record adds a structured
+      questionnaire profile to the prompt. `cf-profile` shows the participant's
+      real values and is the paired control; each other config shifts exactly
+      one risk item by 0.34, clipped to [0, 1], so an arm differs from the
+      control in one line. `meta.intervention` records the shift actually
+      applied; records where clipping left the value unchanged are marked
+      `noop` and are not interventions.

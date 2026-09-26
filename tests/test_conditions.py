@@ -36,7 +36,7 @@ def test_other_dimensions():
     assert UTILITY_MODELS == ("primary", "vol", "cvar_semivar", "questionnaire_ordinal")
     assert REGIMES == ("base", "bull", "bear", "sideways", "transition")
     assert COUNTERFACTUALS == (
-        "none", "vol_tol_up", "vol_tol_down",
+        "none", "profile", "vol_tol_up", "vol_tol_down",
         "dd_aversion_up", "dd_aversion_down", "horizon_up", "horizon_down",
     )
 

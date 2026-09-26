@@ -119,3 +119,14 @@ def test_the_first_config_is_the_default_when_there_is_no_full_history(tmp_path)
         "main_file": None}), encoding="utf-8")
     plan = plan_publication(root, repo_id="me/ds", baseline=None)
     assert plan.default_config == "hist-recent_3"
+
+
+def test_a_counterfactual_baseline_is_not_named_like_the_plain_one():
+    """In the intervention repository the control carries a profile block;
+    calling it `hist-full` would make it indistinguishable, by name, from the
+    main repository's `hist-full`, which has none."""
+    base = baseline(counterfactual="profile").as_dict()
+    assert config_name(base, base) == "cf-profile"
+    assert config_name(baseline(counterfactual="vol_tol_up").as_dict(), base) == "cf-vol_tol_up"
+    plain = baseline().as_dict()
+    assert config_name(plain, plain) == "hist-full"

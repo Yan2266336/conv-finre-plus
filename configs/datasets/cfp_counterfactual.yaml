@@ -1,0 +1,38 @@
+# RQ5 controlled profile interventions.
+#
+# Each arm shows the model a structured questionnaire profile in which exactly
+# one risk item has been shifted by 0.34 (clipped to [0, 1]); everything else --
+# conversation, market, candidates -- is the main condition's. The paired
+# control, counterfactual: profile, shows the same block with the participant's
+# real values, so an arm and its control differ in one line of the prompt.
+#
+# Compare every arm with `profile`, never with cfp_main's `none`: that would
+# also measure the effect of adding a profile block at all.
+run_name: cfp_counterfactual
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
+market_json_path: data/market/multi_assets_20251017.json
+conversations_dir: outputs/cfp/multi_agent/real_multi_agent
+output_dir: outputs/cfp_datasets
+max_steps: 23
+prior_source: population_loo
+
+conditions:
+  - baseline:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      sign: free
+      utility_model: primary
+      regime: base
+      counterfactual: profile
+
+  - sweep: counterfactual
+    values: [vol_tol_up, vol_tol_down, dd_aversion_up, dd_aversion_down, horizon_up, horizon_down]
+    base:
+      history: full
+      user_source: human
+      gen_arch: multi_agent
+      pref_protocol: informed_prior
+      sign: free
+      utility_model: primary
