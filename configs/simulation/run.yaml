@@ -1,0 +1,14 @@
+# Agentic-user episodes for RQ2 (docs/superpowers/specs/2026-09-29-rq2-agentic-users-design.md)
+output_root: outputs/cfp_sim
+platform_market_path: data/market/multi_intradays_20251021.json
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
+trajectories_dir: data/trajectories
+harness_config: configs/simulation/harnesses.yaml
+harnesses: [claude_code, codex, deepseek_harness, openclaw]
+runs: 3
+max_continuations: 3
+concurrency:
+  claude_code: 2
+  codex: 2
+  deepseek_harness: 3
+  openclaw: 3
