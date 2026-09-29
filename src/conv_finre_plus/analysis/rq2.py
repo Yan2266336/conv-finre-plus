@@ -98,6 +98,9 @@ def run_metrics(human: Dict[str, Dict[str, list]], runs: pd.DataFrame) -> pd.Dat
         row = {"harness": r.harness, "user_id": r.user_id, "run_idx": r.run_idx}
         row.update(outcome_fidelity(h["choices"], r.choices))
         row.update(temporal_fidelity(h["choices"], r.choices, r.rets))
+        # Correlates the simulator's switches with its own returns, not with
+        # anything the human did: not a fidelity measure, so not reported.
+        row.pop("drawdown_response_corr", None)
         row["loss_switch_human"] = switch_after_loss(h["choices"], h["rets"])
         row["loss_switch_sim"] = switch_after_loss(r.choices, r.rets)
         row["loss_switch_gap"] = abs(row["loss_switch_sim"] - row["loss_switch_human"])
@@ -246,7 +249,8 @@ def bias_table(tape, human, runs, human_params) -> pd.DataFrame:
             h_kept, s_kept = human_vals[mask], sim_vals[mask]
 
             if len(kept) >= 2:
-                diff, p = paired_permutation_test(s_kept, h_kept, kept, n_perm=10000, seed=0)
+                diff, p = paired_permutation_test(s_kept, h_kept, kept, n_perm=10000, seed=0,
+                                                  plus_one=True)
             else:
                 diff, p = float("nan"), float("nan")
 
@@ -314,6 +318,13 @@ def baselines(human) -> pd.DataFrame:
     ])
 
 
+def _n_finite(frame: pd.DataFrame, column: str) -> int:
+    if column not in frame.columns:
+        return 0
+    values = pd.to_numeric(frame[column], errors="coerce")
+    return int(frame.loc[np.isfinite(values.to_numpy(dtype=float)), "user_id"].nunique())
+
+
 def _ci(frame: pd.DataFrame, column: str) -> Tuple[float, float, float]:
     block = frame.dropna(subset=[column])
     if block.empty:
@@ -329,8 +340,10 @@ def main_table(user_frame, pref_user, diversity, consistency, runs) -> pd.DataFr
         for col in ("choice_accuracy", "js_divergence", "switch_rate_gap", "dtw_distance",
                     "loss_switch_gap"):
             row[col], row[f"{col}_lo"], row[f"{col}_hi"] = _ci(block, col)
+            row[f"{col}_n"] = _n_finite(block, col)
         pref = pref_user[(pref_user.harness == harness) & (pref_user.sign == "free")]
         row["param_mae_free"], row["param_mae_free_lo"], row["param_mae_free_hi"] = _ci(pref, "param_mae")
+        row["param_mae_free_n"] = _n_finite(pref, "param_mae")
         div = diversity[diversity.harness == harness]
         row["diversity_ratio"] = float(div["variance_ratio"].mean()) if len(div) else float("nan")
         row["entropy_gap"] = float(div["entropy_gap"].mean()) if len(div) else float("nan")
@@ -355,7 +368,7 @@ def pairwise_tests(user_frame, metrics=("choice_accuracy", "js_divergence",
             if len(shared) < 2:
                 continue
             diff, p = paired_permutation_test(fa.loc[shared].to_numpy(), fb.loc[shared].to_numpy(),
-                                              shared, n_perm=10000, seed=0)
+                                              shared, n_perm=10000, seed=0, plus_one=True)
             block_rows.append({"metric": metric, "a": a, "b": b, "diff": diff, "p": p,
                                "n_users": len(shared)})
         if block_rows:
@@ -400,22 +413,21 @@ def run_rq2(tape, participants, sim_root, encoded: Optional[pd.DataFrame] = None
 
     human = human_from_participants(participants)
     runs = load_sim_runs(sim_root)
-    retention = (runs.groupby(["harness", "status"]).size().rename("n").reset_index()
-                 if len(runs) else pd.DataFrame(columns=["harness", "status", "n"]))
 
-    # A complete run for a user_id we have never seen must not vanish silently:
-    # every other table already skips it, but retention has to say so.
-    complete = runs[runs["status"] == "complete"]
-    unknown = complete[~complete["user_id"].isin(human)]
-    if len(unknown):
-        extra_rows = []
-        for harness, n in unknown.groupby("harness").size().items():
+    # A complete run for a user_id we have never seen must not vanish silently,
+    # nor be counted as complete: it is relabelled unknown_user, which every
+    # metric (and n_complete_runs) skips and retention reports on its own row.
+    unknown = (runs["status"] == "complete") & ~runs["user_id"].isin(human)
+    if unknown.any():
+        for harness, n in runs[unknown].groupby("harness").size().items():
             print(f"WARNING: rq2.run_rq2: {int(n)} complete run(s) in harness "
                   f"{harness!r} reference user_id(s) not among the human "
                   f"participants; excluded from every fidelity metric.",
                   file=sys.stderr)
-            extra_rows.append({"harness": harness, "status": "unknown_user", "n": int(n)})
-        retention = pd.concat([retention, pd.DataFrame(extra_rows)], ignore_index=True)
+        runs = runs.copy()
+        runs.loc[unknown, "status"] = "unknown_user"
+    retention = (runs.groupby(["harness", "status"]).size().rename("n").reset_index()
+                 if len(runs) else pd.DataFrame(columns=["harness", "status", "n"]))
 
     per_run = run_metrics(human, runs)
     user_frame = per_user(per_run)

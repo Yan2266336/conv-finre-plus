@@ -159,6 +159,50 @@ def test_unknown_user_id_is_counted_in_retention_not_raised(tmp_path):
     assert int(row["n"].iloc[0]) == 1
     # The unknown user must not appear in any per-user metric table.
     assert "User_99" not in set(tables["per_user"]["user_id"])
+    # F11: and it is not also counted as complete.
+    complete = retention[(retention.harness == "h1") & (retention.status == "complete")]
+    assert int(complete["n"].iloc[0]) == len(human)
+    assert int(tables["main"].set_index("harness").loc["h1", "n_complete_runs"]) == len(human)
+
+
+def test_main_table_counts_users_per_ci_column_and_drops_drawdown_corr(tmp_path):
+    """F12/F13."""
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    sim_root = tmp_path / "sim"
+    for u in human:
+        _write_run(sim_root, "h1", u, 0, human[u]["choices"])
+    tables = run_rq2(tape, people, sim_root)
+    assert "drawdown_response_corr" not in tables["per_run"].columns
+    main = tables["main"].set_index("harness")
+    for col in ("choice_accuracy", "js_divergence", "switch_rate_gap", "dtw_distance",
+                "loss_switch_gap", "param_mae_free"):
+        assert f"{col}_n" in main.columns, col
+    assert int(main.loc["h1", "choice_accuracy_n"]) == len(human)
+    # switch-after-loss is undefined for users whose picks never switch
+    finite = tables["per_user"]["loss_switch_gap"].notna().sum()
+    assert int(main.loc["h1", "loss_switch_gap_n"]) == int(finite)
+
+
+def test_rq2_report_lines_format_a_real_main_table(tmp_path):
+    """F15: the runner's RQ2 report section on a real run_rq2 main table."""
+    from conv_finre_plus.analysis.runner import rq2_report_lines
+
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    sim_root = tmp_path / "sim"
+    for h in ("h1", "h2"):
+        for u in human:
+            ch = human[u]["choices"] if h == "h1" else list(reversed(human[u]["choices"]))
+            _write_run(sim_root, h, u, 0, ch)
+    _write_run(sim_root, "h3", "User_0", 0, [], status="failed")
+    lines = rq2_report_lines(run_rq2(tape, people, sim_root)["main"])
+    assert lines[0] == "## RQ2 agentic-user fidelity" and lines[-1] == ""
+    body = [l for l in lines if l.startswith("- ")]
+    assert len(body) == 2 and body[0].startswith("- h1: choice accuracy 1.000 [")
+    assert "(3 users, 3 runs)" in body[0]
 
 
 def test_covariates_missing_or_nan_experience_is_unknown(tmp_path):

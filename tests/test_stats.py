@@ -141,3 +141,20 @@ def test_mixed_effects_falls_back_cleanly_without_statsmodels():
     if result["fallback"]:
         assert "clustered_ci" in result
         assert "statsmodels" in result["reason"]
+
+
+def test_permutation_plus_one_never_returns_zero():
+    """F9 / Ruling R13: (b+1)/(n_perm+1) on request; the default is unchanged."""
+    a = np.arange(24, dtype=float)
+    clusters = [f"u{i}" for i in range(24)]
+    diff, p_default = paired_permutation_test(a + 5.0, a, clusters, n_perm=999, seed=3)
+    _, p_plus = paired_permutation_test(a + 5.0, a, clusters, n_perm=999, seed=3,
+                                        plus_one=True)
+    assert diff == pytest.approx(5.0)
+    assert p_default == 0.0
+    assert p_plus == pytest.approx(1 / 1000)
+    x = np.array([0.3, -0.2, 0.5, 0.1, -0.4, 0.2])
+    cl = [f"u{i}" for i in range(6)]
+    _, p0 = paired_permutation_test(x, np.zeros(6), cl, n_perm=500, seed=1)
+    _, p1 = paired_permutation_test(x, np.zeros(6), cl, n_perm=500, seed=1, plus_one=True)
+    assert p1 == pytest.approx((p0 * 500 + 1) / 501)

@@ -50,9 +50,13 @@ def paired_permutation_test(
     clusters: Sequence[Any],
     n_perm: int = 10000,
     seed: int = 0,
+    plus_one: bool = False,
 ) -> Tuple[float, float]:
     """Two-sided sign-flip test. Whole clusters flip together, which is what
-    makes the test valid for repeated measures on the same participant."""
+    makes the test valid for repeated measures on the same participant.
+
+    plus_one=True gives (b+1)/(n_perm+1), which is never exactly 0; the
+    default stays b/n_perm so earlier results are reproduced unchanged."""
     va, c = _as_arrays(a, clusters)
     vb, _ = _as_arrays(b, clusters)
     diff = va - vb
@@ -64,8 +68,9 @@ def paired_permutation_test(
     rng = np.random.default_rng(seed)
     signs = rng.choice([-1.0, 1.0], size=(n_perm, unique.size))
     null = (signs * per_cluster).mean(axis=1)
-    p = float((np.abs(null) >= abs(observed) - 1e-12).mean())
-    return observed, p
+    extreme = int((np.abs(null) >= abs(observed) - 1e-12).sum())
+    p = (extreme + 1) / (n_perm + 1) if plus_one else extreme / n_perm
+    return observed, float(p)
 
 
 def benjamini_hochberg(

@@ -5,9 +5,12 @@ reason fits the person is judged by a separate model on a fixed scale.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -123,10 +126,14 @@ def parse_score(text: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
+def judge_prompt(persona_text: str, reasons: Sequence[str]) -> str:
+    listing = "\n".join(f"{i}. {r}" for i, r in enumerate(reasons, start=1))
+    return JUDGE_PROMPT.format(persona=persona_text, reasons=listing)
+
+
 def judge_profile_consistency(persona_text: str, reasons: Sequence[str],
                               complete: Callable[[str], str]) -> Optional[int]:
-    listing = "\n".join(f"{i}. {r}" for i, r in enumerate(reasons, start=1))
-    return parse_score(complete(JUDGE_PROMPT.format(persona=persona_text, reasons=listing)))
+    return parse_score(complete(judge_prompt(persona_text, reasons)))
 
 
 def deepseek_complete(model: str = "deepseek-v4-flash") -> Callable[[str], str]:
@@ -141,13 +148,66 @@ def deepseek_complete(model: str = "deepseek-v4-flash") -> Callable[[str], str]:
     return complete
 
 
+class _JudgeCache:
+    """Judge replies keyed by sha256 of the prompt, in an append-only JSONL file."""
+
+    def __init__(self, path: Optional[str | Path]) -> None:
+        self.path = Path(path) if path else None
+        self.replies: Dict[str, str] = {}
+        if self.path and self.path.exists():
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # a torn last line from an interrupted run
+                self.replies[entry["key"]] = entry["reply"]
+
+    def ask(self, prompt: str, complete: Callable[[str], str]) -> str:
+        key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        if key not in self.replies:
+            reply = complete(prompt)
+            self.replies[key] = reply
+            if self.path:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"key": key, "reply": reply}) + "\n")
+        return self.replies[key]
+
+
 def profile_consistency(runs: pd.DataFrame, personas: Dict[str, str],
-                        complete: Callable[[str], str]) -> pd.DataFrame:
-    rows = []
+                        complete: Callable[[str], str], cache_path: Optional[str | Path] = None,
+                        control: bool = False) -> pd.DataFrame:
+    """One judged score per complete run. A failed judge call gives None and
+    an `error` note rather than stopping the table. With control=True each
+    run's reasons are also judged against a mismatched persona (the next user
+    in sorted order, wrapping), a baseline for how much the score reflects
+    the person rather than the reasons' general tone."""
+    cache = _JudgeCache(cache_path)
+    users = sorted(personas)
+
+    def score(persona: str, reasons: Sequence[str]) -> Tuple[Optional[int], Optional[str]]:
+        try:
+            return parse_score(cache.ask(judge_prompt(persona, reasons), complete)), None
+        except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest
+            return None, f"{type(exc).__name__}: {exc}"
+
+    rows: List[Dict[str, Any]] = []
     for r in runs[runs["status"] == "complete"].itertuples():
         if r.user_id not in personas:
             continue
-        rows.append({"harness": r.harness, "user_id": r.user_id, "run_idx": r.run_idx,
-                     "profile_consistency": judge_profile_consistency(
-                         personas[r.user_id], r.reasons, complete)})
+        value, error = score(personas[r.user_id], r.reasons)
+        row: Dict[str, Any] = {"harness": r.harness, "user_id": r.user_id,
+                               "run_idx": r.run_idx, "profile_consistency": value}
+        errors = [error] if error else []
+        if control:
+            other = users[(users.index(r.user_id) + 1) % len(users)]
+            if other == r.user_id:
+                row["profile_consistency_control"] = None
+            else:
+                value, error = score(personas[other], r.reasons)
+                row["profile_consistency_control"] = value
+                if error:
+                    errors.append(f"control: {error}")
+        row["error"] = "; ".join(errors) or None
+        rows.append(row)
     return pd.DataFrame(rows)

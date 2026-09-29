@@ -55,3 +55,58 @@ def test_judge():
                           "reasons": ["a"]}])
     frame = profile_consistency(runs, {"User_0": "- Age?: 25-34"}, complete)
     assert frame.iloc[0]["profile_consistency"] == 5
+
+
+def _runs(users):
+    return pd.DataFrame([{"harness": "h", "user_id": u, "run_idx": 0, "status": "complete",
+                          "choices": ["A0"], "rets": [0.0], "reasons": [f"reason of {u}"]}
+                         for u in users])
+
+
+def test_judge_cache_avoids_a_second_call(tmp_path):
+    """F10: the judge's replies are cached by prompt hash in a JSONL file."""
+    cache = tmp_path / "judge_cache.jsonl"
+    calls = []
+
+    def complete(prompt):
+        calls.append(prompt)
+        return "SCORE: 4"
+    personas = {"User_0": "- Age?: 25-34"}
+    first = profile_consistency(_runs(["User_0"]), personas, complete, cache_path=cache)
+    second = profile_consistency(_runs(["User_0"]), personas, complete, cache_path=cache)
+    assert len(calls) == 1 and cache.exists()
+    assert first.iloc[0]["profile_consistency"] == second.iloc[0]["profile_consistency"] == 4
+
+
+def test_judge_error_gives_none_not_a_crash(tmp_path):
+    def complete(prompt):
+        if "User_1" in prompt:
+            raise RuntimeError("upstream 500")
+        return "SCORE: 3"
+    personas = {"User_0": "- persona of User_0", "User_1": "- persona of User_1"}
+    frame = profile_consistency(_runs(["User_0", "User_1"]), personas, complete,
+                                cache_path=tmp_path / "c.jsonl").set_index("user_id")
+    assert frame.loc["User_0", "profile_consistency"] == 3
+    assert frame.loc["User_1", "profile_consistency"] is None or \
+        pd.isna(frame.loc["User_1", "profile_consistency"])
+    assert "upstream 500" in frame.loc["User_1", "error"]
+    # a failed call is not cached, so it is retried next time
+    lines = (tmp_path / "c.jsonl").read_text().splitlines()
+    assert len(lines) == 1
+
+
+def test_judge_control_uses_a_mismatched_persona():
+    seen = []
+
+    def complete(prompt):
+        seen.append(prompt)
+        return "SCORE: 5" if "persona of User_0" in prompt and "reason of User_0" in prompt \
+            else "SCORE: 2"
+    personas = {u: f"- persona of {u}" for u in ("User_0", "User_1", "User_2")}
+    frame = profile_consistency(_runs(["User_0", "User_2"]), personas, complete,
+                                control=True).set_index("user_id")
+    assert frame.loc["User_0", "profile_consistency"] == 5
+    assert frame.loc["User_0", "profile_consistency_control"] == 2
+    # the control for User_0 is the next user in sorted order; User_2 wraps to User_0
+    assert any("persona of User_1" in p and "reason of User_0" in p for p in seen)
+    assert any("persona of User_0" in p and "reason of User_2" in p for p in seen)

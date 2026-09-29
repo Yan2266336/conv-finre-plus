@@ -62,6 +62,21 @@ def _load_trajectories(cfg: AnalysisRunConfig):
     return tape, trajectories
 
 
+def rq2_report_lines(main: pd.DataFrame) -> List[str]:
+    """The report's RQ2 section, one line per harness of run_rq2's main table."""
+    lines = ["## RQ2 agentic-user fidelity", ""]
+    for row in main.itertuples():
+        lines.append(
+            f"- {row.harness}: choice accuracy {row.choice_accuracy:.3f} "
+            f"[{row.choice_accuracy_lo:.3f}, {row.choice_accuracy_hi:.3f}], "
+            f"JSD {row.js_divergence:.3f}, parameter MAE {row.param_mae_free:.3f}, "
+            f"switching gap {row.switch_rate_gap:.3f}, "
+            f"diversity ratio {row.diversity_ratio:.2f} "
+            f"({row.n_users} users, {row.n_complete_runs} runs)")
+    lines.append("")
+    return lines
+
+
 class AnalysisRunner:
     def __init__(self, cfg: AnalysisRunConfig) -> None:
         self.cfg = cfg
@@ -177,24 +192,19 @@ class AnalysisRunner:
                 tables["numeric_grounding"] = numeric_grounding(
                     load_platform_market(cfg.platform_market_path), runs)
                 if cfg.rq2_judge:
+                    from multi_llm_finre.env import load_dotenv_file
+
                     from .rq2_language import deepseek_complete, profile_consistency
 
+                    load_dotenv_file()
                     personas = {p.user_id: "\n".join(f"- {q}: {a}" for q, a in p.persona)
                                 for p in people}
                     tables["profile_consistency"] = profile_consistency(
-                        runs, personas, deepseek_complete())
+                        runs, personas, deepseek_complete(),
+                        cache_path=root / "rq2_judge_cache.jsonl", control=True)
             for name, frame in tables.items():
                 emit_table(frame, f"rq2_{name}", f"RQ2 {name.replace('_', ' ')}")
-            report += ["## RQ2 agentic-user fidelity", ""]
-            for row in tables["main"].itertuples():
-                report.append(
-                    f"- {row.harness}: choice accuracy {row.choice_accuracy:.3f} "
-                    f"[{row.choice_accuracy_lo:.3f}, {row.choice_accuracy_hi:.3f}], "
-                    f"JSD {row.js_divergence:.3f}, parameter MAE {row.param_mae_free:.3f}, "
-                    f"switching gap {row.switch_rate_gap:.3f}, "
-                    f"diversity ratio {row.diversity_ratio:.2f} "
-                    f"({row.n_users} users, {row.n_complete_runs} runs)")
-            report.append("")
+            report += rq2_report_lines(tables["main"])
 
         if "rq4" in cfg.rqs:
             if not frames:

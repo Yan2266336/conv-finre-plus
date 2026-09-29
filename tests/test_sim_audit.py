@@ -36,3 +36,10 @@ def test_pg_and_vz_are_warnings():
 def test_socket_path_is_not_a_violation():
     found = audit_text("CFP_MARKET_SOCKET=/tmp/cfp-abc/env.sock")
     assert not found["violations"]
+
+
+def test_gamble_alone_is_not_a_company():
+    """F14: 'gamble' is ordinary vocabulary for a stock pick."""
+    assert audit_text("I will not gamble on Ticker 4")["warnings"] == []
+    for text in ("Ticker 6 could be Procter & Gamble", "procter and gamble", "Procter"):
+        assert any("company" in w for w in audit_text(text)["warnings"]), text
