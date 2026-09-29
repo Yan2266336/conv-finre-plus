@@ -15,7 +15,14 @@ from typing import Callable, Dict, List, Mapping, Optional
 import yaml
 
 _RATE_LIMIT = (r"rate[ _-]?limit|429 Too Many|usage limit|quota exceeded|"
-               r"resource[ _-]exhausted|overloaded")
+               r"resource[ _-]exhausted|overloaded|"
+               r"limit reached|hit your [\w-]* ?limit|resets? (at|in)|quota")
+
+# Provider credentials. A child keeps only those its adapter lists in keep_env,
+# so no harness can bill (or leak) another provider's key (Ruling R11).
+SECRET_VARS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+               "DEEPSEEK_API_KEY", "HF_TOKEN", "HUGGINGFACE_HUB_TOKEN",
+               "HUGGING_FACE_HUB_TOKEN")
 
 
 @dataclass(frozen=True)
@@ -27,6 +34,8 @@ class HarnessAdapter:
     session: str = "none"
     session_pattern: Optional[str] = None
     drop_env: List[str] = field(default_factory=list)
+    keep_env: List[str] = field(default_factory=list)
+    model: Optional[str] = None
     set_env: Dict[str, str] = field(default_factory=dict)
     rate_limit_pattern: str = _RATE_LIMIT
     timeout_seconds: int = 1800
@@ -54,7 +63,8 @@ class HarnessAdapter:
         return self._fill(self.resume, prompt, session_id, workspace)
 
     def child_env(self, base: Mapping[str, str]) -> Dict[str, str]:
-        env = {k: v for k, v in base.items() if k not in self.drop_env}
+        dropped = set(self.drop_env) | (set(SECRET_VARS) - set(self.keep_env))
+        env = {k: v for k, v in base.items() if k not in dropped}
         for key, value in self.set_env.items():
             env[key] = re.sub(r"\$\{(\w+)\}", lambda m: base.get(m.group(1), ""), value)
         return env
@@ -87,6 +97,8 @@ def load_adapters(path: str | Path) -> Dict[str, HarnessAdapter]:
             session=cfg.get("session", "none"),
             session_pattern=cfg.get("session_pattern"),
             drop_env=list(cfg.get("drop_env") or []),
+            keep_env=list(cfg.get("keep_env") or []),
+            model=cfg.get("model"),
             set_env=dict(cfg.get("set_env") or {}),
             rate_limit_pattern=cfg.get("rate_limit_pattern", _RATE_LIMIT),
             timeout_seconds=int(cfg.get("timeout_seconds", 1800)))

@@ -1,5 +1,7 @@
 # How each agent harness is started and resumed. Placeholders: {prompt},
 # {session_id}, {workspace}. Values marked "verify" are confirmed in Task 13.
+# Every provider key (harness.SECRET_VARS) is removed from a child's
+# environment unless listed in its keep_env. model: set in Task 13.
 harnesses:
   claude_code:
     # Subscription billing: the API key must not reach the child process.
@@ -12,21 +14,28 @@ harnesses:
     version: [claude, --version]
     session: preassign
     drop_env: [ANTHROPIC_API_KEY]
+    set_env: {DISABLE_AUTOUPDATER: "1"}
+    model: null                                                     # set in Task 13
   codex:
     first: [codex, exec, --json, --skip-git-repo-check, -C, "{workspace}",
             --sandbox, read-only, "{prompt}"]                       # verify
     resume: [codex, exec, --json, --skip-git-repo-check, -C, "{workspace}",
-             resume, "{session_id}", "{prompt}"]                    # verify
+             --sandbox, read-only, resume, "{session_id}", "{prompt}"]  # verify
     version: [codex, --version]
     session: parse
     session_pattern: '"(?:thread_id|session_id)"\s*:\s*"([0-9a-f-]{36})"'
     drop_env: [OPENAI_API_KEY]
+    model: null                                                     # set in Task 13
   deepseek_harness:
     first: [dsh, --profile, headless, "{prompt}"]                   # verify
     version: [dsh, --version]
     session: none
+    keep_env: [DEEPSEEK_API_KEY]
+    model: null                                                     # set in Task 13
   openclaw:
     first: [openclaw, agent, --local, --agent, "{session_id}", --message, "{prompt}"]  # verify
     resume: [openclaw, agent, --local, --agent, "{session_id}", --message, "{prompt}"]
     version: [openclaw, --version]
     session: preassign
+    keep_env: [GEMINI_API_KEY]
+    model: null                                                     # set in Task 13

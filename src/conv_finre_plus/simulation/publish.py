@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional
 
 from cfp_eval.hub import HubTarget, UploadReport, check_before_publish, real_names, resolve_token
+
+from .harness import SECRET_VARS
 
 _FILES = ("trajectory.json", "episode_meta.json", "env_log.jsonl")
 
@@ -18,9 +21,24 @@ def sim_files_to_publish(root: str | Path) -> List[Path]:
         or (p.name == "TASK.md" and p.parent.name == "workspace")))
 
 
+def secret_problems(files: List[Path]) -> List[str]:
+    """Files that contain the value of a provider key set in this environment.
+    Only the variable's name is reported, never its value."""
+    secrets = {name: os.environ[name] for name in SECRET_VARS
+               if len(os.environ.get(name, "")) >= 8}
+    problems: List[str] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name, value in secrets.items():
+            if value in text:
+                problems.append(f"{path} contains the value of {name}")
+    return problems
+
+
 def publish_simulations(root: str | Path, target: HubTarget, dry_run: bool = False) -> UploadReport:
     files = sim_files_to_publish(root)
-    problems = check_before_publish(files, real_names(target.pseudonym_map))
+    problems = (check_before_publish(files, real_names(target.pseudonym_map))
+                + secret_problems(files))
     if problems:
         raise RuntimeError("refusing to publish:\n  " + "\n  ".join(problems))
     report = UploadReport(repo_id=target.repo_id, private=target.private, files=list(files),

@@ -48,3 +48,40 @@ def test_probe_version():
     a = HarnessAdapter(name="x", first=["x", "{prompt}"], version=["x", "--version"])
     assert probe_version(a, runner) == "9.9.9"
     assert probe_version(HarnessAdapter(name="x", first=["x", "{prompt}"]), runner) is None
+
+
+def test_child_env_keeps_only_own_secret():
+    """F3 / Ruling R11: no harness sees another provider's key."""
+    from conv_finre_plus.simulation.harness import SECRET_VARS
+
+    base = {k: f"value-of-{k}" for k in SECRET_VARS}
+    base["PATH"] = "/bin"
+    own = {"claude_code": set(), "codex": set(), "deepseek_harness": {"DEEPSEEK_API_KEY"},
+           "openclaw": {"GEMINI_API_KEY"}}
+    for name, a in load_adapters(CONFIG).items():
+        env = a.child_env(base)
+        assert {k for k in SECRET_VARS if k in env} == own[name], name
+        assert env["PATH"] == "/bin"
+
+
+def test_yaml_pins_and_codex_resume_sandbox():
+    """F4/F5: codex resume is sandboxed like first; claude never self-updates;
+    every adapter carries a model slot."""
+    adapters = load_adapters(CONFIG)
+    first, resume = adapters["codex"].first, adapters["codex"].resume
+    i, j = first.index("--sandbox"), resume.index("--sandbox")
+    assert first[i + 1] == resume[j + 1] == "read-only"
+    assert first[i - 2:i] == resume[j - 2:j] == ["-C", "{workspace}"]
+    assert adapters["claude_code"].set_env.get("DISABLE_AUTOUPDATER") == "1"
+    assert all(hasattr(a, "model") for a in adapters.values())
+    a = HarnessAdapter(name="x", first=["x", "{prompt}"], model="m-1")
+    assert a.model == "m-1" and HarnessAdapter(name="y", first=["y", "{prompt}"]).model is None
+
+
+def test_rate_limit_pattern_covers_subscription_messages():
+    """F6: the wording subscription CLIs use when a plan's allowance runs out."""
+    a = HarnessAdapter(name="x", first=["x", "{prompt}"])
+    for msg in ("Claude AI usage limit reached|1759000000", "5-hour limit reached",
+                "You've hit your usage limit. Upgrade or try again", "hit your limit",
+                "Your limit resets at 3pm", "resets in 2 hours", "You exceeded your quota"):
+        assert a.is_rate_limited("", msg), msg

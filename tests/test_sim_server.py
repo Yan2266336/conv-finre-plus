@@ -71,3 +71,14 @@ def test_wrapper_cli(tmp_path):
         server.stop()
     down = subprocess.run([str(wrapper), "status"], capture_output=True, text=True)
     assert down.returncode == 2 and "not running" in down.stderr
+
+
+def test_client_unreachable_socket_exits_2(tmp_path, monkeypatch, capsys):
+    """F4: a socket path the client cannot use (here one whose parent is a
+    regular file, giving ENOTDIR) is reported, not raised."""
+    parent = tmp_path / "plain_file"
+    parent.write_text("")
+    monkeypatch.setenv("CFP_MARKET_SOCKET", str(parent / "env.sock"))
+    assert client.main(["status"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("cfp-market: cannot reach the platform (ENOTDIR)")

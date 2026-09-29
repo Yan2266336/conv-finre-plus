@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import socket
@@ -58,6 +59,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         response = request(socket_path, ns.cmd, args)
     except (FileNotFoundError, ConnectionRefusedError):
         print("cfp-market: the platform is not running", file=sys.stderr)
+        return 2
+    except OSError as exc:  # e.g. a sandbox that forbids the socket
+        name = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
+        print(f"cfp-market: cannot reach the platform ({name})", file=sys.stderr)
         return 2
     if response.get("ok"):
         print(response["output"])
