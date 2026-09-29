@@ -1,0 +1,166 @@
+"""One agent, one participant, one run: start, resume, finish (spec §3.3)."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+from .harness import HarnessAdapter
+from .participants import Participant
+from .platform_data import PlatformMarket
+from .server import EnvServer, short_socket_dir, write_wrapper
+from .task_prompt import render_task
+
+SRC_DIR = Path(__file__).resolve().parents[2]
+CONTINUE_PROMPT = "Please continue the exercise. Run `cfp-market status` to see where you are."
+
+
+def first_prompt(task_text: str, resumed: bool) -> str:
+    """The whole task travels in the prompt: a harness restricted to
+    `cfp-market` cannot open files, and none of them should need to."""
+    note = ("\n\nYou have already made some selections in this exercise; run "
+            "`cfp-market portfolio` to see them, then continue." if resumed else "")
+    return task_text + note + "\n\nBegin now."
+
+
+class RateLimited(Exception):
+    """The harness was throttled; the episode can be retried later as is."""
+
+
+@dataclass(frozen=True)
+class EpisodeSpec:
+    harness: str
+    user_id: str
+    run_idx: int
+
+    def dir(self, root: str | Path) -> Path:
+        return Path(root) / self.harness / self.user_id / f"run_{self.run_idx}"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Participant,
+                market: PlatformMarket, root: str | Path, *,
+                runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                python: str = sys.executable, src_dir: Path = SRC_DIR,
+                max_continuations: int = 3,
+                harness_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    ep = spec.dir(root)
+    meta_path = ep / "episode_meta.json"
+    meta: Dict[str, Any] = (json.loads(meta_path.read_text(encoding="utf-8"))
+                            if meta_path.exists() else {})
+    if meta.get("status") == "complete":
+        return meta
+
+    workspace, bin_dir, transcript = ep / "workspace", ep / "bin", ep / "transcript"
+    for d in (workspace, bin_dir, transcript):
+        d.mkdir(parents=True, exist_ok=True)
+    task_text = render_task(participant.persona)
+    (workspace / "TASK.md").write_text(task_text, encoding="utf-8")
+
+    meta.update({"harness": spec.harness, "user_id": spec.user_id,
+                 "run_idx": spec.run_idx, "status": "running"})
+    meta.setdefault("calls", [])
+    meta.setdefault("started_at", _now())
+    if harness_info is not None:
+        meta["harness_info"] = harness_info
+    if adapter.session == "preassign" and not meta.get("session_id"):
+        meta["session_id"] = str(uuid.uuid4())
+
+    sock_dir = short_socket_dir()
+    socket_path = sock_dir / "env.sock"
+    write_wrapper(bin_dir / "cfp-market", python, src_dir, socket_path)
+    server = EnvServer(market, ep / "state.json", ep / "env_log.jsonl", socket_path)
+    server.start()
+    try:
+        while not server.env.finished:
+            counted = [c for c in meta["calls"] if not c.get("rate_limited")]
+            if len(counted) > max_continuations:
+                meta["status"] = "failed"
+                meta["failure"] = (f"{len(server.env.picks)} of 23 selections after "
+                                   f"{len(counted)} calls")
+                break
+
+            # Ruling R2: a preassigned session id that was rate-limited last call
+            # was never established with the harness; reusing it for the next
+            # first/fresh call risks a real harness rejecting a re-registered id.
+            last_call = meta["calls"][-1] if meta["calls"] else None
+            last_rate_limited = bool(last_call and last_call.get("rate_limited"))
+
+            cmd = None
+            if counted and adapter.resume and meta.get("session_id"):
+                cmd = adapter.resume_command(CONTINUE_PROMPT, meta["session_id"], workspace)
+                kind = "resume"
+            if cmd is None:
+                if (counted or last_rate_limited) and adapter.session == "preassign":
+                    meta["session_id"] = str(uuid.uuid4())
+                prompt = first_prompt(task_text, resumed=bool(server.env.picks))
+                cmd = adapter.first_command(prompt, meta.get("session_id"), workspace)
+                kind = "first" if not counted else "fresh"
+
+            env = adapter.child_env(os.environ)
+            env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+            env["CFP_MARKET_SOCKET"] = str(socket_path)
+            before, started = len(server.env.picks), time.time()
+            try:
+                result = runner(cmd, cwd=str(workspace), env=env, capture_output=True,
+                                text=True, timeout=adapter.timeout_seconds)
+                code, out, err = result.returncode, _text(result.stdout), _text(result.stderr)
+            except subprocess.TimeoutExpired as exc:
+                code, out = None, _text(exc.stdout)
+                err = _text(exc.stderr) + f"\n[timed out after {adapter.timeout_seconds}s]"
+
+            k = len(meta["calls"])
+            (transcript / f"call_{k}.stdout").write_text(out, encoding="utf-8")
+            (transcript / f"call_{k}.stderr").write_text(err, encoding="utf-8")
+            if adapter.session == "parse":
+                meta["session_id"] = adapter.extract_session_id(out) or meta.get("session_id")
+            call = {"kind": kind, "returncode": code, "seconds": round(time.time() - started, 1),
+                    "picks_before": before, "picks_after": len(server.env.picks)}
+            limited = (len(server.env.picks) == before and code != 0
+                       and adapter.is_rate_limited(out, err))
+            if limited:
+                call["rate_limited"] = True
+            meta["calls"].append(call)
+            _write_json(meta_path, meta)
+            if limited:
+                meta["status"] = "rate_limited"
+                raise RateLimited(f"{spec}: {err.strip()[:200]}")
+
+        if server.env.finished:
+            meta["status"] = "complete"
+            meta.pop("failure", None)
+            traj = server.env.trajectory()
+            traj["source"] = {"kind": spec.harness, "run_idx": spec.run_idx,
+                              "user_id": spec.user_id}
+            _write_json(ep / "trajectory.json", traj)
+    finally:
+        server.stop()
+        shutil.rmtree(sock_dir, ignore_errors=True)
+        meta["resets"] = server.env.resets
+        meta["selections_made"] = len(server.env.picks)
+        meta["finished_at"] = _now()
+        _write_json(meta_path, meta)
+    return meta
