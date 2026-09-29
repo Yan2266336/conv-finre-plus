@@ -61,35 +61,72 @@ def run_with_backoff(spec: EpisodeSpec, adapter, participant, market, root, *,
     raise AssertionError("unreachable")
 
 
+CIRCUIT_LIMIT = 5
+_CIRCUIT_STATUSES = {"failed", "rate_limited", "error"}
+
+
 def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
             participants: Dict[str, Any], market, root, concurrency: Dict[str, int], *,
             episode_fn: Callable[..., Dict[str, Any]] = run_episode,
             sleep: Callable[[float], None] = time.sleep, max_continuations: int = 3,
-            harness_info: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+            harness_info: Optional[Dict[str, Dict[str, Any]]] = None,
+            circuit_limit: int = CIRCUIT_LIMIT) -> List[Dict[str, Any]]:
+    """Each harness gets its own pool (max_workers = its concurrency) and all
+    pools run at once. Results come back in the order of `specs`.
+
+    Circuit breaker (Ruling R12): after `circuit_limit` consecutive finished
+    episodes of one harness that failed without a single selection, no new
+    episode of that harness is started; the rest return status circuit_open.
+    """
     harnesses = sorted({s.harness for s in specs})
-    gates = {h: threading.Semaphore(max(1, concurrency.get(h, 1))) for h in harnesses}
-    workers = sum(max(1, concurrency.get(h, 1)) for h in harnesses) or 1
+    lock = threading.Lock()
+    streak = {h: 0 for h in harnesses}
+    open_circuit: Dict[str, bool] = {h: False for h in harnesses}
+
+    def record(harness: str, meta: Dict[str, Any]) -> None:
+        with lock:
+            dead = (meta.get("status") in _CIRCUIT_STATUSES
+                    and int(meta.get("selections_made") or 0) == 0)
+            streak[harness] = streak[harness] + 1 if dead else 0
+            if streak[harness] >= circuit_limit and not open_circuit[harness]:
+                open_circuit[harness] = True
+                print(f"[circuit open] {harness}: {streak[harness]} consecutive episodes "
+                      f"failed without a selection; starting no more {harness} episodes",
+                      file=sys.stderr, flush=True)
 
     def job(spec: EpisodeSpec) -> Dict[str, Any]:
-        with gates[spec.harness]:
-            kwargs: Dict[str, Any] = {"episode_fn": episode_fn, "sleep": sleep}
-            if episode_fn is run_episode:
-                kwargs.update(max_continuations=max_continuations,
-                              harness_info=(harness_info or {}).get(spec.harness))
-            try:
-                meta = run_with_backoff(spec, adapters[spec.harness], participants[spec.user_id],
-                                        market, root, **kwargs)
-            except Exception as exc:  # noqa: BLE001 - one bad episode must not abort the batch
-                print(f"[error] {spec.harness} {spec.user_id} run {spec.run_idx}: "
-                      f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-                return {"status": "error", "harness": spec.harness, "user_id": spec.user_id,
-                        "run_idx": spec.run_idx, "failure": f"{type(exc).__name__}: {exc}"}
+        with lock:
+            if open_circuit[spec.harness]:
+                return {"status": "circuit_open", "harness": spec.harness,
+                        "user_id": spec.user_id, "run_idx": spec.run_idx,
+                        "failure": f"circuit open after {circuit_limit} consecutive "
+                                   f"episodes without a selection"}
+        kwargs: Dict[str, Any] = {"episode_fn": episode_fn, "sleep": sleep}
+        if episode_fn is run_episode:
+            kwargs.update(max_continuations=max_continuations,
+                          harness_info=(harness_info or {}).get(spec.harness))
+        try:
+            meta = run_with_backoff(spec, adapters[spec.harness], participants[spec.user_id],
+                                    market, root, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - one bad episode must not abort the batch
+            print(f"[error] {spec.harness} {spec.user_id} run {spec.run_idx}: "
+                  f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            meta = {"status": "error", "harness": spec.harness, "user_id": spec.user_id,
+                    "run_idx": spec.run_idx, "failure": f"{type(exc).__name__}: {exc}"}
+        else:
             print(f"[{meta.get('status')}] {spec.harness} {spec.user_id} run {spec.run_idx}",
                   flush=True)
-            return meta
+        record(spec.harness, meta)
+        return meta
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(job, specs))
+    pools = {h: ThreadPoolExecutor(max_workers=max(1, concurrency.get(h, 1)),
+                                   thread_name_prefix=f"sim-{h}") for h in harnesses}
+    try:
+        futures = [pools[s.harness].submit(job, s) for s in specs]
+        return [f.result() for f in futures]
+    finally:
+        for pool in pools.values():
+            pool.shutdown(wait=True)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -131,7 +168,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     info = {h: {"name": h, "version": probe_version(adapters[h]),
-                "command": adapters[h].first} for h in harnesses}
+                "model": adapters[h].model, "command": adapters[h].first}
+            for h in harnesses}
     unavailable = [h for h, i in info.items() if i["version"] is None]
     if unavailable:
         print(f"harness not runnable here: {unavailable}", file=sys.stderr)
