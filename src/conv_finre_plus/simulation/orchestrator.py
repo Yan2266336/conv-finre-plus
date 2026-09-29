@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .episode import EpisodeSpec, RateLimited, run_episode
 
@@ -19,6 +19,8 @@ DEFAULT_HARNESSES = ["claude_code", "codex", "deepseek_harness", "openclaw"]
 
 
 class SimulationRunConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     output_root: str = "outputs/cfp_sim"
     platform_market_path: str = "data/market/multi_intradays_20251021.json"
     questionnaire_path: str = "data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx"
@@ -74,8 +76,14 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
             if episode_fn is run_episode:
                 kwargs.update(max_continuations=max_continuations,
                               harness_info=(harness_info or {}).get(spec.harness))
-            meta = run_with_backoff(spec, adapters[spec.harness], participants[spec.user_id],
-                                    market, root, **kwargs)
+            try:
+                meta = run_with_backoff(spec, adapters[spec.harness], participants[spec.user_id],
+                                        market, root, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - one bad episode must not abort the batch
+                print(f"[error] {spec.harness} {spec.user_id} run {spec.run_idx}: "
+                      f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                return {"status": "error", "harness": spec.harness, "user_id": spec.user_id,
+                        "run_idx": spec.run_idx, "failure": f"{type(exc).__name__}: {exc}"}
             print(f"[{meta.get('status')}] {spec.harness} {spec.user_id} run {spec.run_idx}",
                   flush=True)
             return meta

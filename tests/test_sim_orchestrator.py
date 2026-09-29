@@ -1,7 +1,11 @@
 import threading
 
+import pytest
+from pydantic import ValidationError
+
 from conv_finre_plus.simulation.episode import EpisodeSpec, RateLimited
-from conv_finre_plus.simulation.orchestrator import plan_episodes, run_all, run_with_backoff
+from conv_finre_plus.simulation.orchestrator import (load_simulation_config, plan_episodes,
+                                                      run_all, run_with_backoff)
 
 
 def test_plan_full_and_pilot():
@@ -53,3 +57,32 @@ def test_run_all_respects_per_harness_concurrency():
     results = run_all(specs, {"a": None, "b": None}, people, None, "/r",
                       {"a": 1, "b": 3}, episode_fn=episode)
     assert len(results) == 12 and peak["a"] == 1 and peak["b"] <= 3
+
+
+def test_run_all_keeps_going_when_one_episode_errors():
+    def episode(spec, *a, **k):
+        if spec.user_id == "User_1":
+            raise RuntimeError("boom")
+        return {"status": "complete", "user_id": spec.user_id, "harness": spec.harness}
+
+    specs = plan_episodes(["a"], ["User_0", "User_1", "User_2"], runs=1)
+    people = {f"User_{i}": object() for i in range(3)}
+    results = run_all(specs, {"a": None}, people, None, "/r", {"a": 1}, episode_fn=episode)
+
+    assert len(results) == 3
+    by_user = {r["user_id"]: r for r in results}
+    assert by_user["User_0"]["status"] == "complete"
+    assert by_user["User_2"]["status"] == "complete"
+    assert by_user["User_1"]["status"] == "error"
+    assert "RuntimeError" in by_user["User_1"]["failure"]
+    assert "boom" in by_user["User_1"]["failure"]
+
+
+def test_config_rejects_unknown_key(tmp_path):
+    bad = tmp_path / "run.yaml"
+    bad.write_text("output_root: outputs/x\nnonexistent_key: 1\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_simulation_config(bad)
+
+    # The committed default config must still load cleanly.
+    load_simulation_config("configs/simulation/run.yaml")
