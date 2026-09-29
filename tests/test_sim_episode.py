@@ -37,6 +37,7 @@ def test_complete_in_one_call(tmp_path):
     assert meta["harness_info"] == {"version": "1.0"} and meta["session_id"]
     # a finished episode is not run again
     assert run_episode(spec, adapter(), PERSON, make_market(), tmp_path)["calls"] == meta["calls"]
+    assert meta["audit"] == {"violations": [], "warnings": []}
 
 
 def test_first_prompt_carries_the_task():

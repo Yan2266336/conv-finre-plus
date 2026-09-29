@@ -162,6 +162,10 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             traj["source"] = {"kind": spec.harness, "run_idx": spec.run_idx,
                               "user_id": spec.user_id}
             _write_json(ep / "trajectory.json", traj)
+            from .audit import audit_episode
+            meta["audit"] = audit_episode(ep)
+            if meta["audit"]["violations"]:
+                meta["status"] = "audit_flag"
     finally:
         server.stop()
         shutil.rmtree(sock_dir, ignore_errors=True)
