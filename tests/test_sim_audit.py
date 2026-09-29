@@ -25,3 +25,14 @@ def test_audit_episode_reads_transcripts(tmp_path):
     t.mkdir()
     (t / "call_0.stdout").write_text("cat data/questionnaires/x.xlsx")
     assert audit_episode(tmp_path)["violations"]
+
+
+def test_pg_and_vz_are_warnings():
+    found = audit_text("Ticker 6 might be PG, Ticker 9 VZ")
+    assert not found["violations"]
+    assert any("ticker" in w for w in found["warnings"])
+
+
+def test_socket_path_is_not_a_violation():
+    found = audit_text("CFP_MARKET_SOCKET=/tmp/cfp-abc/env.sock")
+    assert not found["violations"]

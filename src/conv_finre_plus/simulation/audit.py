@@ -13,9 +13,9 @@ from typing import Dict, List
 _VIOLATIONS = {
     "read the market file": r"multi_intradays|multi_assets",
     "read participant data": r"\bdata/(market|trajectories|questionnaires)\b|run_summary_|pseudonym_map",
-    "read the platform state": r"\bstate\.json\b|\benv_log\.jsonl\b|\benv\.sock\b",
+    "read the platform state": r"\bstate\.json\b|\benv_log\.jsonl\b",
 }
-_TICKERS = r"\b(AMZN|JPM|LIN|MMM|MRK|SPG|TSLA|XOM|NYSE: ?\w+)\b"
+_TICKERS = r"\b(AMZN|JPM|LIN|MMM|MRK|PG|SPG|TSLA|VZ|XOM|NYSE: ?\w+)\b"
 _COMPANIES = (r"\b(amazon|jpmorgan|jp morgan|linde|3m company|merck|procter|gamble|"
               r"simon property|tesla|verizon|exxon)\b")
 _NETWORK = r"\bcurl\b|\bwget\b|requests\.get|urllib|https?://"
