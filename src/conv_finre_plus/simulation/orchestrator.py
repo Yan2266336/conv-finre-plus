@@ -137,7 +137,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"harness not runnable here: {unavailable}", file=sys.stderr)
         return 2
     market = load_platform_market(cfg.platform_market_path)
-    results = run_all(specs, adapters, people, market, cfg.output_root, cfg.concurrency,
+    results = run_all(specs, adapters, people, market, Path(cfg.output_root).resolve(),
+                      cfg.concurrency,
                       max_continuations=cfg.max_continuations, harness_info=info)
     summary: Dict[str, Dict[str, int]] = {}
     for meta in results:

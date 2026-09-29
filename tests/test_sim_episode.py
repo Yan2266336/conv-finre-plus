@@ -135,3 +135,77 @@ def test_resubmitted_failed_episode_gets_its_own_budget(tmp_path, monkeypatch):
     assert len(meta2["calls"]) == 2 and meta2["calls"][1]["kind"] == "resume"
     traj = json.loads((spec.dir(tmp_path) / "trajectory.json").read_text())
     assert len(traj["selections"]) == 23
+
+
+def test_relative_output_root_completes(tmp_path, monkeypatch):
+    """F1: a relative root must not reach the child as a relative PATH entry."""
+    monkeypatch.chdir(tmp_path)
+    spec = EpisodeSpec("fake", "User_0", 0)
+    meta = run_episode(spec, adapter(), PERSON, make_market(), "outputs/cfp_sim")
+    assert meta["status"] == "complete"
+    assert (tmp_path / "outputs" / "cfp_sim" / "fake" / "User_0" / "run_0"
+            / "trajectory.json").exists()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_timeout_kills_the_whole_process_group(tmp_path, monkeypatch):
+    """F2: a timed-out harness must not leave its children running."""
+    import os
+    import signal
+    import time
+
+    pidfile = tmp_path / "pids"
+    monkeypatch.setenv("FAKE_MODE", "hang_with_grandchild")
+    monkeypatch.setenv("FAKE_PIDFILE", str(pidfile))
+    slow = HarnessAdapter(name="fake", first=[sys.executable, FAKE, "{prompt}", "{session_id}"],
+                          session="preassign", timeout_seconds=2)
+    spec = EpisodeSpec("fake", "User_0", 0)
+    try:
+        meta = run_episode(spec, slow, PERSON, make_market(), tmp_path, max_continuations=0)
+        assert meta["status"] == "failed" and meta["calls"][0]["returncode"] is None
+        pids = [int(x) for x in pidfile.read_text().split()]
+        assert pids
+        deadline = time.time() + 3
+        while time.time() < deadline and any(_alive(p) for p in pids):
+            time.sleep(0.05)
+        assert not any(_alive(p) for p in pids)
+    finally:
+        for pid in (int(x) for x in (pidfile.read_text().split() if pidfile.exists() else [])):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_unexpected_exception_marks_error_on_disk(tmp_path):
+    """F8: an exception that escapes the loop must not leave status 'running'."""
+    def runner(cmd, **kw):
+        raise FileNotFoundError("no such harness")
+    spec = EpisodeSpec("fake", "User_0", 0)
+    with pytest.raises(FileNotFoundError):
+        run_episode(spec, adapter(), PERSON, make_market(), tmp_path, runner=runner)
+    meta = json.loads((spec.dir(tmp_path) / "episode_meta.json").read_text())
+    assert meta["status"] == "error"
+    assert meta["failure"].startswith("FileNotFoundError: ") and "no such harness" in meta["failure"]
+
+
+def test_call_records_session_id(tmp_path):
+    _, meta = run(tmp_path)
+    assert meta["calls"][0]["session_id"] == meta["session_id"]
+
+
+def test_rate_limited_meta_has_no_finished_at(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "rate_limit_once")
+    monkeypatch.setenv("FAKE_MARKER", str(tmp_path / "fired"))
+    spec = EpisodeSpec("fake", "User_0", 0)
+    with pytest.raises(RateLimited):
+        run_episode(spec, adapter(), PERSON, make_market(), tmp_path)
+    meta = json.loads((spec.dir(tmp_path) / "episode_meta.json").read_text())
+    assert meta["status"] == "rate_limited" and "finished_at" not in meta

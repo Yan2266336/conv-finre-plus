@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -61,13 +63,98 @@ def _write_json(path: Path, obj: Any) -> None:
     os.replace(tmp, path)
 
 
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _signal_group(pgid: int, sig: int) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _end_group(pgid: int, grace: float) -> None:
+    """SIGTERM whatever is left in the group, then SIGKILL after `grace` s."""
+    if not _group_alive(pgid):
+        return
+    _signal_group(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if not _group_alive(pgid):
+            return
+        time.sleep(0.05)
+    _signal_group(pgid, signal.SIGKILL)
+
+
+def run_in_session(cmd, *, cwd=None, env=None, capture_output: bool = True,
+                   text: bool = True, timeout: Optional[float] = None
+                   ) -> subprocess.CompletedProcess:
+    """Like subprocess.run, but the child leads its own process group, and the
+    whole group is ended on timeout -- and after a normal exit, so a harness
+    that backgrounds a process cannot leave it running. Raises
+    subprocess.TimeoutExpired (with the output so far) on timeout."""
+    pipe = subprocess.PIPE if capture_output else None
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=pipe, stderr=pipe, text=text,
+                            start_new_session=True)
+    # Reader threads rather than communicate(): a grandchild holding our pipes
+    # open must not keep us waiting after the direct child has exited.
+    collected: Dict[str, Any] = {"stdout": None, "stderr": None}
+
+    def drain(name: str, stream) -> None:
+        collected[name] = stream.read()
+
+    readers = [threading.Thread(target=drain, args=(name, stream), daemon=True)
+               for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))
+               if stream is not None]
+    for t in readers:
+        t.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _signal_group(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _signal_group(proc.pid, signal.SIGKILL)
+            proc.wait()
+    finally:
+        if proc.returncode is None:  # interrupted while waiting
+            _signal_group(proc.pid, signal.SIGKILL)
+            proc.wait()
+        _end_group(proc.pid, grace=0 if timed_out else 5)
+        for t in readers:
+            t.join(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd, timeout, output=collected["stdout"],
+                                        stderr=collected["stderr"])
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout=collected["stdout"],
+                                       stderr=collected["stderr"])
+
+
 def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Participant,
                 market: PlatformMarket, root: str | Path, *,
-                runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                runner: Callable[..., subprocess.CompletedProcess] = run_in_session,
                 python: str = sys.executable, src_dir: Path = SRC_DIR,
                 max_continuations: int = 3,
                 harness_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    ep = spec.dir(root)
+    # Absolute everywhere downstream: the child runs in the workspace, so a
+    # relative bin dir on PATH (or codex -C) would resolve against the wrong cwd.
+    ep = spec.dir(root).resolve()
     meta_path = ep / "episode_meta.json"
     meta: Dict[str, Any] = (json.loads(meta_path.read_text(encoding="utf-8"))
                             if meta_path.exists() else {})
@@ -98,6 +185,7 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
     write_wrapper(bin_dir / "cfp-market", python, src_dir, socket_path)
     server = EnvServer(market, ep / "state.json", ep / "env_log.jsonl", socket_path)
     server.start()
+    in_flight: Optional[BaseException] = None
     try:
         while not server.env.finished:
             counted = [c for c in meta["calls"] if not c.get("rate_limited")]
@@ -143,7 +231,7 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             (transcript / f"call_{k}.stderr").write_text(err, encoding="utf-8")
             if adapter.session == "parse":
                 meta["session_id"] = adapter.extract_session_id(out) or meta.get("session_id")
-            call = {"kind": kind, "returncode": code, "seconds": round(time.time() - started, 1),
+            call = {"kind": kind, "session_id": meta.get("session_id"), "returncode": code, "seconds": round(time.time() - started, 1),
                     "picks_before": before, "picks_after": len(server.env.picks)}
             limited = (len(server.env.picks) == before and code != 0
                        and adapter.is_rate_limited(out, err))
@@ -166,11 +254,21 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             meta["audit"] = audit_episode(ep)
             if meta["audit"]["violations"]:
                 meta["status"] = "audit_flag"
+    except BaseException as exc:
+        in_flight = exc
+        raise
     finally:
         server.stop()
         shutil.rmtree(sock_dir, ignore_errors=True)
+        if meta.get("status") == "running":
+            meta["status"] = "error"
+            meta["failure"] = (f"{type(in_flight).__name__}: {in_flight}" if in_flight
+                               else "episode ended without a status")
         meta["resets"] = server.env.resets
         meta["selections_made"] = len(server.env.picks)
-        meta["finished_at"] = _now()
+        if meta["status"] == "rate_limited":
+            meta.pop("finished_at", None)
+        else:
+            meta["finished_at"] = _now()
         _write_json(meta_path, meta)
     return meta

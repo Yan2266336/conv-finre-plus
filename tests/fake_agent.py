@@ -1,13 +1,15 @@
 """Stands in for a harness: calls cfp-market the way an agent would.
 
 FAKE_PICKS_PER_CALL  how many picks to make in this call (default 23)
-FAKE_MODE            ok | rate_limit_once | reset_then_quit
+FAKE_MODE            ok | rate_limit_once | reset_then_quit | hang_with_grandchild
 FAKE_MARKER          file used by rate_limit_once to remember it fired
+FAKE_PIDFILE         hang_with_grandchild appends its grandchild's pid here
 """
 import json
 import os
 import subprocess
 import sys
+import time
 
 
 def cfp(*args):
@@ -22,6 +24,14 @@ def main() -> int:
         open(marker, "w").close()
         print("Error: usage limit reached", file=sys.stderr)
         return 1
+    if mode == "hang_with_grandchild":
+        # A background process that inherits our output pipes, then a hang
+        # past the adapter's timeout.
+        child = subprocess.Popen(["sleep", "60"])
+        with open(os.environ["FAKE_PIDFILE"], "a") as fh:
+            fh.write(f"{child.pid}\n")
+        time.sleep(30)
+        return 0
     if mode == "reset_then_quit" and not prompt.startswith("Please continue"):
         cfp("pick", "Ticker 1", "--reason", "first try")
         cfp("reset")
