@@ -116,3 +116,21 @@ def test_restart_after_crash_keeps_picks(tmp_path, monkeypatch):
     assert meta2["status"] == "complete" and meta2["calls"][0] == meta["calls"][0]
     traj = json.loads((spec.dir(tmp_path) / "trajectory.json").read_text())
     assert len(traj["selections"]) == 23
+
+
+def test_resubmitted_failed_episode_gets_its_own_budget(tmp_path, monkeypatch):
+    """Ruling R6: the continuation budget applies per invocation, so an
+    operator resubmitting a failed episode with the SAME max_continuations
+    still gets to make calls, rather than immediately failing because the
+    earlier invocation's calls already used up the (shared) budget."""
+    monkeypatch.setenv("FAKE_PICKS_PER_CALL", "5")
+    spec, meta = run(tmp_path, max_continuations=0)
+    assert meta["status"] == "failed" and len(meta["calls"]) == 1
+
+    monkeypatch.setenv("FAKE_PICKS_PER_CALL", "23")
+    meta2 = run_episode(spec, adapter(), PERSON, make_market(), tmp_path, max_continuations=0)
+    assert meta2["status"] == "complete"
+    assert meta2["calls"][0] == meta["calls"][0]
+    assert len(meta2["calls"]) == 2 and meta2["calls"][1]["kind"] == "resume"
+    traj = json.loads((spec.dir(tmp_path) / "trajectory.json").read_text())
+    assert len(traj["selections"]) == 23

@@ -88,6 +88,10 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
         meta["harness_info"] = harness_info
     if adapter.session == "preassign" and not meta.get("session_id"):
         meta["session_id"] = str(uuid.uuid4())
+    # Ruling R6: the continuation budget is per invocation of run_episode, not
+    # per episode overall — a resubmitted "failed" episode gets its own fresh
+    # max_continuations rather than being charged for calls made earlier.
+    invocation_start = len(meta["calls"])
 
     sock_dir = short_socket_dir()
     socket_path = sock_dir / "env.sock"
@@ -97,10 +101,12 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
     try:
         while not server.env.finished:
             counted = [c for c in meta["calls"] if not c.get("rate_limited")]
-            if len(counted) > max_continuations:
+            counted_this_call = [c for c in meta["calls"][invocation_start:]
+                                 if not c.get("rate_limited")]
+            if len(counted_this_call) > max_continuations:
                 meta["status"] = "failed"
                 meta["failure"] = (f"{len(server.env.picks)} of 23 selections after "
-                                   f"{len(counted)} calls")
+                                   f"{len(counted)} calls ({len(counted_this_call)} this run)")
                 break
 
             # Ruling R2: a preassigned session id that was rate-limited last call
