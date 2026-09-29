@@ -1,20 +1,38 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from conv_finre_plus.simulation import client
 from conv_finre_plus.simulation.server import EnvServer, short_socket_dir, write_wrapper
 from sim_fixtures import make_market
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+_SOCKET_DIRS = []
+
+
+@pytest.fixture(autouse=True)
+def _remove_socket_dirs():
+    """short_socket_dir() lives outside tmp_path (socket paths must be short)."""
+    yield
+    while _SOCKET_DIRS:
+        shutil.rmtree(_SOCKET_DIRS.pop(), ignore_errors=True)
+
+
+def _socket_dir():
+    d = short_socket_dir()
+    _SOCKET_DIRS.append(d)
+    return d
 
 
 def _server(tmp_path, name="ep"):
     d = tmp_path / name
     d.mkdir()
-    sock = short_socket_dir() / "env.sock"
+    sock = _socket_dir() / "env.sock"
     return EnvServer(make_market(), d / "state.json", d / "env_log.jsonl", sock), d, sock
 
 
