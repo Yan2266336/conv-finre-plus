@@ -20,7 +20,13 @@
 **不在本次范围**
 
 - **RQ6**（基准保真与合成增强）。它需要把模拟轨迹再实现成对话，并让 19 个推荐模型重评一遍，另开子项目设计。本次输出的 `trajectory.json` 为它预留了接口。
-- **现有 benchmark 的行情特征来源不一致**。现有 benchmark 用日线文件 `multi_assets_20251017.json` 计算特征，而真人看到的是日内数据集的每日末笔价格（见 §2.1）。这会影响 RQ1、RQ4、RQ5，需另行评估，本次不改。
+- **现有 benchmark 的行情价格来源与真人所见略有不同**。现有 benchmark 的特征、参考排序和偏好拟合用日线文件 `multi_assets_20251017.json`，而真人看到的是日内数据集的每日末笔价格（见 §2.1）。两者差异很小：
+    - 每日价格相对差中位数 0.02%，最大 1.3%；
+    - 日收益相关 0.996，涨跌方向不一致 1%；
+    - 每步 7 天动量第一名 23/23 相同；
+    - 7 天动量和波动率排序的 Kendall τ 中位数均为 0.96。
+
+  已有 RQ1/RQ4/RQ5 结论不需要重跑。论文中注明即可；如需稳健性检查，可用日内价格重拟 RQ1（仅需 CPU）。
 
 ## 1. 已确认的决策
 
@@ -41,7 +47,7 @@
 
 **数据**
 
-- 行情数据用 `multi_intradays_20251021.json`，即平台加载的数据集，存于 HF `YanAdjeNole/asset-annotator-store` 的 `datasets/latest.json`。内容为 10 只股票、30 个交易日（2025-08-06 至 09-17），每天有分钟级价格。
+- 行情数据用 `multi_intradays_20251021.json`，即平台加载的数据集，存于 HF `YanAdjeNole/asset-annotator-store` 的 `datasets/latest.json`。内容为 10 只股票、30 个交易日（2025-08-06 至 09-17），每天 78 根 5 分钟 K 线（说明原文称 minute-level）。
 - 每日价格取当天最后一笔（`latestClose`）。
 - **核实结果**：966 条真人选择的 `ret` 与"日内末笔"算法全部一致；与日线文件算法只有 31 条一致。
 
@@ -65,7 +71,7 @@
 |---|---|---|
 | `cfp-market status` | 页头 Day n/30 | 当前天、已选步数、剩余步数 |
 | `cfp-market chart [--ticker K]` | 日线图、Ticker 选项卡 | 以第 0 天为基准的归一化序列，文本表格，带日期 |
-| `cfp-market intraday [--day N] [--ticker K]` | Intraday (1 day) 与日期选择器 | 该日走势，以当天第一笔为基准；降采样到每 30 分钟一个点 |
+| `cfp-market intraday [--day N] [--ticker K]` | Intraday (1 day) 与日期选择器 | 该日 78 根 5 分钟 K 线的走势，以当天第一笔为基准 |
 | `cfp-market portfolio` | Portfolio 与 Daily Selections | 历次选择、下一日收益、累计净值 |
 | `cfp-market pick "Ticker K" --reason "…"` | Confirm & Next Day | 记录选择，返回 `Pick n: Ticker K → next-day return x.xx%`，推进一天。第 23 步之后提示实验结束 |
 | `cfp-market reset` | Reset (keep data) | 清空选择，回到 Day 7。重来次数记入元数据 |
