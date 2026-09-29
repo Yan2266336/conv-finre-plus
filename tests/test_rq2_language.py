@@ -8,7 +8,11 @@ from sim_fixtures import make_market
 
 def test_extract_claims():
     text = "Ticker 3 rose 2.5% over the week while Ticker 10 fell -1.2%; Ticker 4 looks calm."
-    assert extract_claims(text) == [(3, 2.5), (10, -1.2)]
+    assert extract_claims(text) == [(3, 2.5, True), (10, -1.2, True)]
+
+    # Test direction word inference
+    assert extract_claims("Ticker 2 fell 3%") == [(2, -3.0, True)]
+    assert extract_claims("Ticker 4 at 7%") == [(4, 7.0, False)]
 
 
 def test_candidates_and_support():
@@ -18,6 +22,10 @@ def test_candidates_and_support():
     assert any(abs(v - last_day) < 1e-9 for v in vals)
     assert claim_supported(last_day + 0.2, vals)
     assert not claim_supported(last_day + 50, vals)
+
+    # Test sign_known behavior
+    assert not claim_supported(-5.0, [5.0])  # sign_known=True (default), different signs
+    assert claim_supported(5.0, [-5.0], sign_known=False)  # sign_known=False, magnitudes match
 
 
 def test_numeric_grounding():
@@ -33,6 +41,8 @@ def test_numeric_grounding():
 def test_judge():
     assert parse_score("Reasoning...\nSCORE: 4") == 4
     assert parse_score("no score") is None
+    assert parse_score("SCORE: 10") is None
+    assert parse_score("SCORE: 4.5") is None
     seen = []
 
     def complete(prompt):

@@ -13,11 +13,42 @@ import pandas as pd
 
 from ..simulation.platform_data import START_DAY, PlatformMarket
 
-_CLAIM = re.compile(r"Ticker\s*(\d{1,2})\b[^.;\n]{0,60}?([+-]?\d+(?:\.\d+)?)\s*%", re.IGNORECASE)
+_CLAIM = re.compile(r"Ticker\s*(\d{1,2})\b([^.;\n]{0,60}?)([+-]?\d+(?:\.\d+)?)\s*%", re.IGNORECASE)
+_NEGATIVE_WORDS = re.compile(r"\b(fell|fall|falls|dropped|drop|drops|down|declined|decline|lost|loss|slipped|sank)\b", re.IGNORECASE)
+_POSITIVE_WORDS = re.compile(r"\b(rose|rise|rises|up|gained|gain|gains|increased|climbed|jumped|rallied)\b", re.IGNORECASE)
 
 
-def extract_claims(reason: str) -> List[Tuple[int, float]]:
-    return [(int(k), float(v)) for k, v in _CLAIM.findall(reason or "")]
+def extract_claims(reason: str) -> List[Tuple[int, float, bool]]:
+    """Extract ticker, value, and sign_known from reason text.
+
+    Returns (ticker_number, signed_percent, sign_known) where:
+    - sign_known=True if sign is explicit or inferred from direction word
+    - sign_known=False if only magnitude is stated
+    """
+    result = []
+    for ticker_str, between_text, value_str in _CLAIM.findall(reason or ""):
+        ticker = int(ticker_str)
+        value = float(value_str)
+
+        # Check if number has explicit sign
+        has_explicit_sign = value_str[0] in ('+', '-')
+
+        if has_explicit_sign:
+            # Explicit sign always wins
+            result.append((ticker, value, True))
+        else:
+            # value is positive (no sign), check for direction words
+            neg_match = _NEGATIVE_WORDS.search(between_text)
+            pos_match = _POSITIVE_WORDS.search(between_text)
+
+            if neg_match:
+                result.append((ticker, -abs(value), True))
+            elif pos_match:
+                result.append((ticker, abs(value), True))
+            else:
+                result.append((ticker, abs(value), False))
+
+    return result
 
 
 def candidate_values(market: PlatformMarket, asset: str, window_len: int) -> List[float]:
@@ -32,11 +63,22 @@ def candidate_values(market: PlatformMarket, asset: str, window_len: int) -> Lis
     return values
 
 
-def claim_supported(value: float, candidates: Sequence[float], tol_pp: float = 0.3,
-                    tol_rel: float = 0.1) -> bool:
-    for c in candidates:
-        for v in (value, -abs(value), abs(value)):
-            if abs(v - c) <= max(tol_pp, tol_rel * abs(c)):
+def claim_supported(value: float, candidates: Sequence[float], sign_known: bool = True,
+                    tol_pp: float = 0.3, tol_rel: float = 0.1) -> bool:
+    """Check if a claimed value is supported by candidates.
+
+    If sign_known, compare value directly to candidates.
+    If not sign_known, compare absolute values (direction is uncertain).
+    """
+    if sign_known:
+        # Compare signed value directly
+        for c in candidates:
+            if abs(value - c) <= max(tol_pp, tol_rel * abs(c)):
+                return True
+    else:
+        # Compare magnitudes only (direction uncertain)
+        for c in candidates:
+            if abs(abs(value) - abs(c)) <= max(tol_pp, tol_rel * abs(c)):
                 return True
     return False
 
@@ -47,12 +89,13 @@ def numeric_grounding(market: PlatformMarket, runs: pd.DataFrame) -> pd.DataFram
         n = ok = 0
         for step, reason in enumerate(r.reasons, start=1):
             window_len = START_DAY + step - 1
-            for k, value in extract_claims(reason):
+            for k, value, sign_known in extract_claims(reason):
                 if not 1 <= k <= len(market.assets):
                     n += 1
                     continue
                 n += 1
-                ok += claim_supported(value, candidate_values(market, market.assets[k - 1], window_len))
+                ok += claim_supported(value, candidate_values(market, market.assets[k - 1], window_len),
+                                     sign_known=sign_known)
         rows.append({"harness": r.harness, "user_id": r.user_id, "run_idx": r.run_idx,
                      "n_claims": n, "n_supported": ok,
                      "unsupported_rate": (n - ok) / n if n else float("nan")})
@@ -76,7 +119,7 @@ consistent throughout. Think briefly, then end with a line "SCORE: <1-5>".
 
 
 def parse_score(text: str) -> Optional[int]:
-    match = re.search(r"SCORE:\s*([1-5])", text or "")
+    match = re.search(r"SCORE:\s*([1-5])(?![\d.])", text or "")
     return int(match.group(1)) if match else None
 
 
