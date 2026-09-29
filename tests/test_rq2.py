@@ -4,9 +4,10 @@ import math
 import pandas as pd
 import pytest
 
+from conv_finre_plus.analysis import rq2
 from conv_finre_plus.analysis.rq2 import (
-    human_from_participants, load_sim_runs, run_metrics, run_rq2, self_consistency,
-    switch_after_loss)
+    covariates, human_from_participants, load_sim_runs, preference_tables, run_metrics,
+    run_rq2, self_consistency, switch_after_loss)
 from conv_finre_plus.common.market import build_tape_from_raw_json
 from conv_finre_plus.simulation.participants import Participant
 
@@ -87,3 +88,124 @@ def test_run_rq2_end_to_end(tmp_path):
     assert set(tables) >= {"main", "retention", "per_run", "per_user", "preference",
                            "diversity", "bias", "baselines", "self_consistency", "pairwise"}
     assert set(tables["pairwise"]["metric"]) >= {"choice_accuracy"}
+
+
+def test_bias_table_one_row_per_test_plus_variance_row(tmp_path):
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    sim_root = tmp_path / "sim"
+    for h in ("h1", "h2"):
+        for u in human:
+            for r in range(2):
+                ch = human[u]["choices"] if h == "h1" else list(reversed(human[u]["choices"]))
+                _write_run(sim_root, h, u, r, ch)
+    tables = run_rq2(tape, people, sim_root)
+    bias = tables["bias"]
+    assert "q_bh" in bias.columns
+    for harness in ("h1", "h2"):
+        block = bias[bias.harness == harness]
+        assert set(block["test"]) == {"excess_rationality", "excess_risk_aversion",
+                                      "excess_momentum", "reduced_between_user_variance"}
+        assert len(block) == 4
+        real = block[block.test != "reduced_between_user_variance"]
+        assert (real["n_users"] == len(people)).all()
+        variance_row = block[block.test == "reduced_between_user_variance"].iloc[0]
+        assert math.isnan(variance_row["p_value"]) and math.isnan(variance_row["q_bh"])
+
+
+def test_preference_param_mae_is_mean_of_per_run_errors(monkeypatch):
+    """Two runs whose fits are wrong in opposite directions must not cancel out:
+    averaging the fitted parameters first (the old behaviour) would give 0
+    error here, but averaging each run's own error gives 0.5."""
+    human = {"User_0": {"choices": "human", "rets": [0.0]}}
+    runs = pd.DataFrame([
+        {"harness": "h1", "user_id": "User_0", "run_idx": 0, "status": "complete",
+         "choices": "run0", "rets": None, "reasons": None},
+        {"harness": "h1", "user_id": "User_0", "run_idx": 1, "status": "complete",
+         "choices": "run1", "rets": None, "reasons": None},
+    ])
+    fits = {"human": (0.0, 0.0), "run0": (1.0, 0.0), "run1": (-1.0, 0.0)}
+
+    def fake_fit_params(tape, choices, sign):
+        return fits[choices]
+
+    monkeypatch.setattr(rq2, "fit_params", fake_fit_params)
+
+    pref_user, _, _ = preference_tables(None, human, runs)
+    row = pref_user[(pref_user.sign == "free") & (pref_user.user_id == "User_0")].iloc[0]
+
+    # Per-run MAE: run0 -> 0.5, run1 -> 0.5 -> mean 0.5.
+    assert row["param_mae"] == pytest.approx(0.5)
+    # The (wrong) average-parameters-first route would give lambda_sim == 0
+    # and therefore param_mae == 0; guard against that regression explicitly.
+    assert row["lambda_sim"] == pytest.approx(0.0)
+    assert row["param_mae"] != pytest.approx(abs(row["lambda_sim"] - 0.0) / 2)
+
+
+def test_unknown_user_id_is_counted_in_retention_not_raised(tmp_path):
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    sim_root = tmp_path / "sim"
+    for u in human:
+        _write_run(sim_root, "h1", u, 0, human[u]["choices"])
+    _write_run(sim_root, "h1", "User_99", 0, human["User_0"]["choices"])
+
+    tables = run_rq2(tape, people, sim_root)
+    retention = tables["retention"]
+    row = retention[(retention.harness == "h1") & (retention.status == "unknown_user")]
+    assert len(row) == 1
+    assert int(row["n"].iloc[0]) == 1
+    # The unknown user must not appear in any per-user metric table.
+    assert "User_99" not in set(tables["per_user"]["user_id"])
+
+
+def test_covariates_missing_or_nan_experience_is_unknown(tmp_path):
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    human_params = {u: {"free": (0.1, 0.2), "constrained": (0.1, 0.2)} for u in human}
+    encoded = pd.DataFrame({"investment_experience": [0.9, float("nan")]}, index=[0, 1])
+
+    cov = covariates(tape, human, human_params, encoded)
+    levels = cov.set_index("user")["experience_level"]
+    assert levels["User_0"] == "experienced"
+    assert levels["User_1"] == "unknown"
+    assert levels["User_2"] == "unknown"
+
+
+def test_bad_steps_run_is_excluded_and_counted_in_retention(tmp_path):
+    tape = _tape(tmp_path)
+    people = _people()
+    human = human_from_participants(people)
+    sim_root = tmp_path / "sim"
+    for u in human:
+        _write_run(sim_root, "h1", u, 0, human[u]["choices"])
+
+    ep = sim_root / "h1" / "User_0" / "run_1"
+    ep.mkdir(parents=True)
+    (ep / "episode_meta.json").write_text(json.dumps(
+        {"harness": "h1", "user_id": "User_0", "run_idx": 1, "status": "complete"}))
+    bad_sel = [{"step": s + 1, "asset": "AAA", "ret": 0.0} for s in range(22)]
+    (ep / "trajectory.json").write_text(json.dumps({"selections": bad_sel}))
+
+    runs = load_sim_runs(sim_root)
+    bad_row = runs[(runs.harness == "h1") & (runs.user_id == "User_0") & (runs.run_idx == 1)].iloc[0]
+    assert bad_row["status"] == "bad_steps"
+    assert bad_row["choices"] is None
+
+    tables = run_rq2(tape, people, sim_root)
+    retention = tables["retention"]
+    counted = retention[(retention.harness == "h1") & (retention.status == "bad_steps")]
+    assert len(counted) == 1 and int(counted["n"].iloc[0]) == 1
+    per_run = tables["per_run"]
+    assert not ((per_run.harness == "h1") & (per_run.user_id == "User_0")
+                & (per_run.run_idx == 1)).any()
+
+
+def test_human_from_participants_rejects_bad_steps():
+    bad = Participant("User_0", [], [{"step": s + 2, "asset": "AAA", "ret": 0.0}
+                                     for s in range(23)])
+    with pytest.raises(ValueError):
+        human_from_participants([bad])
