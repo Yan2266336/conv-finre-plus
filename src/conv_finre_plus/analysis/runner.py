@@ -27,7 +27,7 @@ from .rq import (
 )
 from .tables import write_table
 
-KNOWN_RQS = ("rq1", "rq4", "rq5", "signal_dependence")
+KNOWN_RQS = ("rq1", "rq2", "rq4", "rq5", "signal_dependence")
 
 
 def _participant_id_map(cfg: AnalysisRunConfig, trajectories) -> Dict[str, str]:
@@ -156,6 +156,44 @@ class AnalysisRunner:
                     f"R2 {calibration['r_squared']:.3f}, "
                     f"risk-group agreement {calibration['risk_group_agreement']:.2f}"
                 )
+            report.append("")
+
+        if "rq2" in cfg.rqs:
+            if not cfg.simulation_root:
+                raise ValueError("rq2 needs simulation_root (the episodes directory)")
+            from ..common.questionnaire import encode_risk_features, load_questionnaire
+            from ..simulation.participants import load_participants
+            from .rq2 import load_sim_runs, run_rq2
+
+            tape = build_tape_from_raw_json(cfg.market_json_path, n_steps=cfg.max_steps)
+            people = load_participants(cfg.questionnaire_path, cfg.trajectories_dir)
+            encoded = encode_risk_features(load_questionnaire(cfg.questionnaire_path))
+            tables = run_rq2(tape, people, cfg.simulation_root, encoded=encoded)
+            if cfg.platform_market_path:
+                from ..simulation.platform_data import load_platform_market
+                from .rq2_language import numeric_grounding
+
+                runs = load_sim_runs(cfg.simulation_root)
+                tables["numeric_grounding"] = numeric_grounding(
+                    load_platform_market(cfg.platform_market_path), runs)
+                if cfg.rq2_judge:
+                    from .rq2_language import deepseek_complete, profile_consistency
+
+                    personas = {p.user_id: "\n".join(f"- {q}: {a}" for q, a in p.persona)
+                                for p in people}
+                    tables["profile_consistency"] = profile_consistency(
+                        runs, personas, deepseek_complete())
+            for name, frame in tables.items():
+                emit_table(frame, f"rq2_{name}", f"RQ2 {name.replace('_', ' ')}")
+            report += ["## RQ2 agentic-user fidelity", ""]
+            for row in tables["main"].itertuples():
+                report.append(
+                    f"- {row.harness}: choice accuracy {row.choice_accuracy:.3f} "
+                    f"[{row.choice_accuracy_lo:.3f}, {row.choice_accuracy_hi:.3f}], "
+                    f"JSD {row.js_divergence:.3f}, parameter MAE {row.param_mae_free:.3f}, "
+                    f"switching gap {row.switch_rate_gap:.3f}, "
+                    f"diversity ratio {row.diversity_ratio:.2f} "
+                    f"({row.n_users} users, {row.n_complete_runs} runs)")
             report.append("")
 
         if "rq4" in cfg.rqs:

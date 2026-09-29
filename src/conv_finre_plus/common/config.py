@@ -123,6 +123,10 @@ class AnalysisRunConfig(BaseModel):
     n_synth: int = 10
     seed: int = 0
     max_steps: int = 23
+    # RQ2: simulated episodes and the platform market they were run on.
+    simulation_root: Optional[str] = None
+    platform_market_path: Optional[str] = None
+    rq2_judge: bool = False
 
 
 def load_analysis_config(path: str | Path) -> AnalysisRunConfig:

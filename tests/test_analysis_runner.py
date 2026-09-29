@@ -134,3 +134,15 @@ def test_signal_dependence_report_flags_the_momentum_control(tmp_path):
     assert bool(control["depends_on_momentum"])
     oracle = frame[frame["model"] == "oracle_reference"].iloc[0]
     assert not bool(oracle["depends_on_momentum"])
+
+
+def test_rq2_requires_simulation_root(tmp_path):
+    import pytest
+    from conv_finre_plus.analysis.runner import KNOWN_RQS, AnalysisRunner
+    from conv_finre_plus.common.config import AnalysisRunConfig
+
+    assert "rq2" in KNOWN_RQS
+    cfg = AnalysisRunConfig(run_name="r", output_dir=str(tmp_path), market_json_path="m",
+                            trajectories_dir="t", questionnaire_path="q", rqs=["rq2"])
+    with pytest.raises(ValueError, match="simulation_root"):
+        AnalysisRunner(cfg).run()

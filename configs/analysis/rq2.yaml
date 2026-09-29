@@ -1,0 +1,10 @@
+run_name: rq2_agentic_users
+output_dir: results
+market_json_path: data/market/multi_assets_20251017.json      # same estimator inputs as RQ1
+platform_market_path: data/market/multi_intradays_20251021.json
+trajectories_dir: data/trajectories
+questionnaire_path: data/questionnaires/IR Stock Questionaires (Responses)_new.xlsx
+simulation_root: outputs/cfp_sim
+rqs: [rq2]
+rq2_judge: true
+seed: 0
