@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import threading
@@ -21,6 +22,15 @@ DEFAULT_HARNESSES = ["claude_code", "codex", "deepseek_harness", "openclaw"]
 
 # Ruling R14: set on Ctrl-C / SIGTERM; no episode starts once it is set.
 STOP = threading.Event()
+# Ruling R15: set while run_all is polling/cleaning up. The signal handler
+# then only sets STOP (the loop turns it into BatchInterrupted at a safe
+# point) instead of raising inside concurrent.futures internals.
+_IN_RUN_ALL = threading.Event()
+_signal_state = {"count": 0, "sessions_ended": False}
+
+
+def _reset_signal_state() -> None:
+    _signal_state.update(count=0, sessions_ended=False)
 
 
 class BatchInterrupted(KeyboardInterrupt):
@@ -112,6 +122,7 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
     """
     STOP.clear()
     reset_sessions()
+    _signal_state["sessions_ended"] = False
     harnesses = sorted({s.harness for s in specs})
     lock = threading.Lock()
     streak = {h: 0 for h in harnesses}
@@ -175,6 +186,7 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
     pools = {h: ThreadPoolExecutor(max_workers=max(1, concurrency.get(h, 1)),
                                    thread_name_prefix=f"sim-{h}") for h in harnesses}
     futures: List[Any] = []
+    _IN_RUN_ALL.set()
     try:
         for i, s in enumerate(specs):
             futures.append(pools[s.harness].submit(job, i, s))
@@ -189,25 +201,37 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
         STOP.set()
         for pool in pools.values():
             pool.shutdown(wait=False, cancel_futures=True)
-        terminate_all_sessions()
+        if not _signal_state["sessions_ended"]:  # the signal handler may have done it
+            terminate_all_sessions()
         # Running episodes now write their meta and stop their servers.
         with idle:
             idle.wait_for(lambda: active[0] == 0)
         results = [outcomes.get(i) or _interrupted(s) for i, s in enumerate(specs)]
         raise BatchInterrupted(results) from None
     finally:
+        _IN_RUN_ALL.clear()
         for pool in pools.values():
             pool.shutdown(wait=True)
 
 
 def _on_stop_signal(signum, frame) -> None:
-    """SIGINT/SIGTERM (Ruling R14): stop starting episodes, end every harness
-    process group, and raise KeyboardInterrupt in the main thread so run_all
-    cleans up. A repeat signal during that cleanup only ends groups again."""
-    first = not STOP.is_set()
+    """SIGINT/SIGTERM (Rulings R14, R15). Every signal sets STOP and ends every
+    harness process group. While run_all is running the handler then just
+    returns -- run_all notices STOP within 0.5 s, waits for the running
+    episodes' cleanup and raises BatchInterrupted (raising here could fire
+    inside concurrent.futures internals and hang the shutdown). Outside
+    run_all the first signal raises KeyboardInterrupt. A second signal only
+    ends groups again; the third ends them without grace and exits 130 at
+    once, skipping the episodes' cleanup (their meta may still say
+    'running'; a resubmission resumes them)."""
+    _signal_state["count"] += 1
     STOP.set()
+    if _signal_state["count"] >= 3:
+        terminate_all_sessions(grace=0)
+        os._exit(130)
     terminate_all_sessions()
-    if first:
+    _signal_state["sessions_ended"] = True
+    if _signal_state["count"] == 1 and not _IN_RUN_ALL.is_set():
         raise KeyboardInterrupt(f"signal {signum}")
 
 
@@ -258,6 +282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     market = load_platform_market(cfg.platform_market_path)
     installed = {}
+    _reset_signal_state()
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGINT, signal.SIGTERM):
             installed[sig] = signal.signal(sig, _on_stop_signal)

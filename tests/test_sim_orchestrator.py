@@ -213,7 +213,7 @@ def test_run_all_stops_on_keyboard_interrupt(monkeypatch, stop_flag):
         started.append(spec.user_id)
         if len(started) == 1:
             _thread.interrupt_main()  # what Ctrl-C does
-            time.sleep(0.5)           # the episode's own cleanup
+            time.sleep(1.5)           # the episode's own cleanup, > the 0.5 s poll
         finished.append(spec.user_id)
         return {"status": "complete", "harness": spec.harness, "user_id": spec.user_id,
                 "run_idx": spec.run_idx, "selections_made": 23}
@@ -270,21 +270,104 @@ def test_backoff_stops_waiting_when_interrupted(stop_flag):
     assert meta["status"] == "interrupted" and calls == [1]
 
 
-def test_stop_signal_handler(monkeypatch, stop_flag):
-    """R14 item 4: the handler sets the flag, ends harness groups and raises
-    KeyboardInterrupt once; a repeat signal only ends groups again."""
+@pytest.fixture
+def signal_state(monkeypatch, stop_flag):
+    """Fresh handler state, a recorded terminate_all_sessions and os._exit."""
+    from conv_finre_plus.simulation import orchestrator
+
+    calls, exits = [], []
+
+    def fake_exit(code):
+        exits.append(code)
+        raise SystemExit(code)
+    monkeypatch.setattr(orchestrator, "terminate_all_sessions",
+                        lambda grace=5.0: calls.append(grace))
+    monkeypatch.setattr(orchestrator.os, "_exit", fake_exit)
+    orchestrator._reset_signal_state()
+    yield calls, exits
+    orchestrator._reset_signal_state()
+
+
+def test_stop_signal_handler_outside_run_all(signal_state, stop_flag):
+    """R14 item 4 / R15: outside run_all the first signal raises
+    KeyboardInterrupt; a repeat signal only ends groups again; the third
+    ends groups at once and exits 130."""
     import signal
 
     from conv_finre_plus.simulation import orchestrator
 
-    calls = []
-    monkeypatch.setattr(orchestrator, "terminate_all_sessions",
-                        lambda grace=5.0: calls.append(grace))
+    calls, exits = signal_state
     with pytest.raises(KeyboardInterrupt):
         orchestrator._on_stop_signal(signal.SIGTERM, None)
-    assert stop_flag.is_set() and len(calls) == 1
+    assert stop_flag.is_set() and calls == [5.0]
     orchestrator._on_stop_signal(signal.SIGINT, None)
-    assert len(calls) == 2
+    assert calls == [5.0, 5.0] and exits == []
+    with pytest.raises(SystemExit):
+        orchestrator._on_stop_signal(signal.SIGINT, None)
+    assert calls[-1] == 0 and exits == [130]
+
+
+def test_stop_signal_handler_does_not_raise_while_run_all_polls(signal_state, stop_flag):
+    """R15: inside run_all's loop the handler must not raise (a raise inside
+    concurrent.futures.wait can leave future locks held); it only sets STOP
+    and ends groups, and the loop turns STOP into BatchInterrupted."""
+    import signal
+
+    from conv_finre_plus.simulation import orchestrator
+
+    calls, _ = signal_state
+    orchestrator._IN_RUN_ALL.set()
+    try:
+        assert orchestrator._on_stop_signal(signal.SIGTERM, None) is None
+    finally:
+        orchestrator._IN_RUN_ALL.clear()
+    assert stop_flag.is_set() and calls == [5.0]
+
+
+def test_signal_during_run_all_ends_with_batch_interrupted(signal_state, stop_flag):
+    """R15 end to end in-process: a real SIGINT through the installed handler
+    while run_all polls; the handler returns normally, run_all raises
+    BatchInterrupted, and harness groups are ended only once."""
+    import _thread
+    import signal
+    import time
+
+    from conv_finre_plus.simulation import orchestrator
+
+    calls, _ = signal_state
+    handler_outcomes = []
+
+    def recording_handler(signum, frame):
+        try:
+            orchestrator._on_stop_signal(signum, frame)
+        except BaseException as exc:  # noqa: BLE001
+            handler_outcomes.append(type(exc).__name__)
+            raise
+        handler_outcomes.append("returned")
+
+    started = []
+
+    def episode(spec, *a, **k):
+        started.append(spec.user_id)
+        if len(started) == 1:
+            _thread.interrupt_main(signal.SIGINT)
+            time.sleep(1.5)
+        return {"status": "complete", "harness": spec.harness, "user_id": spec.user_id,
+                "run_idx": spec.run_idx}
+
+    users = [f"User_{i}" for i in range(4)]
+    specs = plan_episodes(["a"], users, runs=1)
+    previous = signal.signal(signal.SIGINT, recording_handler)
+    try:
+        with pytest.raises(orchestrator.BatchInterrupted) as info:
+            run_all(specs, {"a": None}, {u: object() for u in users}, None, "/r", {"a": 1},
+                    episode_fn=episode)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert handler_outcomes == ["returned"]
+    assert calls == [5.0]  # the except path does not end the groups a second time
+    assert started == ["User_0"]
+    assert [r["status"] for r in info.value.results] == ["complete"] + ["interrupted"] * 3
 
 
 def _patch_main_inputs(monkeypatch):

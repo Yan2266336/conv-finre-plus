@@ -319,6 +319,7 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             if interrupted:
                 if not server.env.finished:
                     meta["status"] = "interrupted"
+                    meta.pop("failure", None)  # R15: no stale failure from a past run
                 break
             if limited:
                 meta["status"] = "rate_limited"
@@ -344,6 +345,7 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
         if meta.get("status") == "running":
             if isinstance(in_flight, KeyboardInterrupt):
                 meta["status"] = "interrupted"  # R14 item 6: resumable, not an error
+                meta.pop("failure", None)       # R15: no stale failure from a past run
             else:
                 meta["status"] = "error"
                 meta["failure"] = (f"{type(in_flight).__name__}: {in_flight}" if in_flight

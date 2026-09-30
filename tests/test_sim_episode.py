@@ -311,6 +311,7 @@ def test_interrupted_call_ends_episode_interrupted_and_resumes(tmp_path, monkeyp
     meta = outcome["meta"]
     on_disk = json.loads((ep / "episode_meta.json").read_text())
     assert meta["status"] == on_disk["status"] == "interrupted"
+    assert "failure" not in on_disk
     assert len(meta["calls"]) == 1
     call = meta["calls"][0]
     assert call["interrupted"] is True and not call.get("rate_limited")
@@ -330,12 +331,17 @@ def test_interrupted_call_ends_episode_interrupted_and_resumes(tmp_path, monkeyp
     assert len(traj["selections"]) == 23
 
 
-def test_keyboard_interrupt_marks_interrupted_on_disk(tmp_path):
-    """R14 item 6: an interrupt during a call leaves 'interrupted', not 'running'/'error'."""
+def test_keyboard_interrupt_marks_interrupted_on_disk(tmp_path, monkeypatch):
+    """R14 item 6: an interrupt during a call leaves 'interrupted', not
+    'running'/'error'; R15: a stale failure from an earlier run is dropped."""
+    monkeypatch.setenv("FAKE_PICKS_PER_CALL", "2")
+    spec, first = run(tmp_path, max_continuations=0)
+    assert first["status"] == "failed" and first["failure"]
+
     def runner(cmd, **kw):
         raise KeyboardInterrupt
-    spec = EpisodeSpec("fake", "User_0", 0)
     with pytest.raises(KeyboardInterrupt):
         run_episode(spec, adapter(), PERSON, make_market(), tmp_path, runner=runner)
     meta = json.loads((spec.dir(tmp_path) / "episode_meta.json").read_text())
     assert meta["status"] == "interrupted" and "finished_at" not in meta
+    assert "failure" not in meta
