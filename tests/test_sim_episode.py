@@ -209,3 +209,133 @@ def test_rate_limited_meta_has_no_finished_at(tmp_path, monkeypatch):
         run_episode(spec, adapter(), PERSON, make_market(), tmp_path)
     meta = json.loads((spec.dir(tmp_path) / "episode_meta.json").read_text())
     assert meta["status"] == "rate_limited" and "finished_at" not in meta
+
+
+def _wait_for_pids(pidfile: Path, timeout: float = 30.0):
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if pidfile.exists() and pidfile.read_text().strip():
+            return [int(x) for x in pidfile.read_text().split()]
+        time.sleep(0.05)
+    raise AssertionError("fake agent never started its grandchild")
+
+
+def _kill_all(pidfile: Path):
+    import os
+    import signal
+    for pid in (int(x) for x in (pidfile.read_text().split() if pidfile.exists() else [])):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_terminate_all_sessions_kills_registered_groups(tmp_path):
+    """R14 item 3: a live harness group (child + grandchild) is registered and
+    terminate_all_sessions ends it within its grace period."""
+    import os
+    import threading
+    import time
+
+    from conv_finre_plus.simulation.episode import (SessionInterrupted, live_sessions,
+                                                    reset_sessions, run_in_session,
+                                                    terminate_all_sessions)
+
+    pidfile = tmp_path / "pids"
+    env = dict(os.environ, FAKE_MODE="hang_with_grandchild", FAKE_PIDFILE=str(pidfile))
+    outcome = {}
+
+    def call():
+        try:
+            outcome["result"] = run_in_session([sys.executable, FAKE, "p", "s"], env=env,
+                                               timeout=120)
+        except BaseException as exc:  # noqa: BLE001
+            outcome["exc"] = exc
+
+    worker = threading.Thread(target=call)
+    try:
+        worker.start()
+        pids = _wait_for_pids(pidfile)
+        assert len(pids) == 2 and pids[0] in live_sessions()
+        started = time.monotonic()
+        terminate_all_sessions(grace=2.0)
+        while time.monotonic() - started < 3.0 and any(_alive(p) for p in pids):
+            time.sleep(0.05)
+        assert not any(_alive(p) for p in pids)
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        assert isinstance(outcome.get("exc"), SessionInterrupted)
+        assert live_sessions() == set()
+        # once closed, no new harness group may start until reset
+        with pytest.raises(SessionInterrupted):
+            run_in_session([sys.executable, "-c", "pass"])
+    finally:
+        reset_sessions()
+        _kill_all(pidfile)
+        worker.join(timeout=10)
+    assert run_in_session([sys.executable, "-c", "print('ok')"]).stdout.strip() == "ok"
+
+
+def test_interrupted_call_ends_episode_interrupted_and_resumes(tmp_path, monkeypatch):
+    """R14 items 3/6: a harness call killed by terminate_all_sessions ends the
+    episode as 'interrupted' (not running, not rate-limited), keeps its state,
+    and a later run_episode resumes it."""
+    import threading
+
+    from conv_finre_plus.simulation.episode import reset_sessions, terminate_all_sessions
+
+    pidfile = tmp_path / "pids"
+    monkeypatch.setenv("FAKE_MODE", "pick_then_hang")
+    monkeypatch.setenv("FAKE_PICKS_PER_CALL", "5")
+    monkeypatch.setenv("FAKE_PIDFILE", str(pidfile))
+    spec = EpisodeSpec("fake", "User_0", 0)
+    outcome = {}
+
+    def go():
+        outcome["meta"] = run_episode(spec, adapter(), PERSON, make_market(), tmp_path)
+
+    worker = threading.Thread(target=go)
+    try:
+        worker.start()
+        _wait_for_pids(pidfile)
+        terminate_all_sessions(grace=2.0)
+        worker.join(timeout=20)
+        assert not worker.is_alive()
+    finally:
+        reset_sessions()
+        _kill_all(pidfile)
+        worker.join(timeout=10)
+
+    ep = spec.dir(tmp_path)
+    meta = outcome["meta"]
+    on_disk = json.loads((ep / "episode_meta.json").read_text())
+    assert meta["status"] == on_disk["status"] == "interrupted"
+    assert len(meta["calls"]) == 1
+    call = meta["calls"][0]
+    assert call["interrupted"] is True and not call.get("rate_limited")
+    assert call["returncode"] is None and call["picks_after"] == 5
+    assert "finished_at" not in on_disk and on_disk["selections_made"] == 5
+    assert len(json.loads((ep / "state.json").read_text())["picks"]) == 5
+
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    monkeypatch.setenv("FAKE_PICKS_PER_CALL", "23")
+    meta2 = run_episode(spec, adapter(), PERSON, make_market(), tmp_path, max_continuations=0)
+    assert meta2["status"] == "complete"
+    assert meta2["calls"][0] == call and len(meta2["calls"]) == 2
+    # the killed call may never have established its preassigned session
+    assert meta2["calls"][1]["kind"] == "first"
+    assert meta2["calls"][1]["session_id"] != call["session_id"]
+    traj = json.loads((ep / "trajectory.json").read_text())
+    assert len(traj["selections"]) == 23
+
+
+def test_keyboard_interrupt_marks_interrupted_on_disk(tmp_path):
+    """R14 item 6: an interrupt during a call leaves 'interrupted', not 'running'/'error'."""
+    def runner(cmd, **kw):
+        raise KeyboardInterrupt
+    spec = EpisodeSpec("fake", "User_0", 0)
+    with pytest.raises(KeyboardInterrupt):
+        run_episode(spec, adapter(), PERSON, make_market(), tmp_path, runner=runner)
+    meta = json.loads((spec.dir(tmp_path) / "episode_meta.json").read_text())
+    assert meta["status"] == "interrupted" and "finished_at" not in meta

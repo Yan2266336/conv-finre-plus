@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Set
 
 from .harness import HarnessAdapter
 from .participants import Participant
@@ -35,6 +35,15 @@ def first_prompt(task_text: str, resumed: bool) -> str:
 
 class RateLimited(Exception):
     """The harness was throttled; the episode can be retried later as is."""
+
+
+class SessionInterrupted(Exception):
+    """terminate_all_sessions() ended this harness call (or refused to start
+    it); the episode stops as 'interrupted' and can be resumed later."""
+
+    def __init__(self, cmd, stdout: Any = None, stderr: Any = None) -> None:
+        super().__init__(f"harness call interrupted: {cmd!r}")
+        self.stdout, self.stderr = stdout, stderr
 
 
 @dataclass(frozen=True)
@@ -93,16 +102,64 @@ def _end_group(pgid: int, grace: float) -> None:
     _signal_group(pgid, signal.SIGKILL)
 
 
+# Ruling R14: every live harness process group, so an interrupt can end them
+# all. Harness children lead their own sessions, so neither the terminal's
+# SIGINT nor SLURM's SIGTERM reaches them on its own. RLock: the orchestrator's
+# signal handler may call terminate_all_sessions() on a thread that holds it.
+_SESSIONS_LOCK = threading.RLock()
+_SESSIONS: Set[int] = set()
+_TERMINATED: Set[int] = set()
+_closed = False
+
+
+def live_sessions() -> Set[int]:
+    """The process-group ids of the harness calls in flight right now."""
+    with _SESSIONS_LOCK:
+        return set(_SESSIONS)
+
+
+def terminate_all_sessions(grace: float = 5.0) -> None:
+    """SIGTERM every registered harness group, SIGKILL whatever is left after
+    `grace` s, and refuse to start new groups until reset_sessions()."""
+    global _closed
+    with _SESSIONS_LOCK:
+        _closed = True
+        groups = set(_SESSIONS)
+        _TERMINATED.update(groups)
+    for pgid in groups:
+        _signal_group(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline and any(_group_alive(g) for g in groups):
+        time.sleep(0.05)
+    for pgid in groups:
+        if _group_alive(pgid):
+            _signal_group(pgid, signal.SIGKILL)
+
+
+def reset_sessions() -> None:
+    """Allow harness groups to start again (start of a batch; tests)."""
+    global _closed
+    with _SESSIONS_LOCK:
+        _closed = False
+
+
 def run_in_session(cmd, *, cwd=None, env=None, capture_output: bool = True,
                    text: bool = True, timeout: Optional[float] = None
                    ) -> subprocess.CompletedProcess:
     """Like subprocess.run, but the child leads its own process group, and the
     whole group is ended on timeout -- and after a normal exit, so a harness
     that backgrounds a process cannot leave it running. Raises
-    subprocess.TimeoutExpired (with the output so far) on timeout."""
+    subprocess.TimeoutExpired (with the output so far) on timeout, and
+    SessionInterrupted if terminate_all_sessions() ended the group."""
     pipe = subprocess.PIPE if capture_output else None
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=pipe, stderr=pipe, text=text,
-                            start_new_session=True)
+    with _SESSIONS_LOCK:
+        # Registered under the lock, so terminate_all_sessions() either sees
+        # this group or has already closed the registry and we never start.
+        if _closed:
+            raise SessionInterrupted(cmd)
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=pipe, stderr=pipe, text=text,
+                                start_new_session=True)
+        _SESSIONS.add(proc.pid)
     # Reader threads rather than communicate(): a grandchild holding our pipes
     # open must not keep us waiting after the direct child has exited.
     collected: Dict[str, Any] = {"stdout": None, "stderr": None}
@@ -131,6 +188,10 @@ def run_in_session(cmd, *, cwd=None, env=None, capture_output: bool = True,
             _signal_group(proc.pid, signal.SIGKILL)
             proc.wait()
         _end_group(proc.pid, grace=0 if timed_out else 5)
+        with _SESSIONS_LOCK:
+            _SESSIONS.discard(proc.pid)
+            interrupted = proc.pid in _TERMINATED
+            _TERMINATED.discard(proc.pid)
         for t in readers:
             t.join(timeout=5)
         for stream in (proc.stdout, proc.stderr):
@@ -139,11 +200,19 @@ def run_in_session(cmd, *, cwd=None, env=None, capture_output: bool = True,
                     stream.close()
                 except OSError:
                     pass
+    if interrupted:
+        raise SessionInterrupted(cmd, stdout=collected["stdout"], stderr=collected["stderr"])
     if timed_out:
         raise subprocess.TimeoutExpired(cmd, timeout, output=collected["stdout"],
                                         stderr=collected["stderr"])
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout=collected["stdout"],
                                        stderr=collected["stderr"])
+
+
+def _counts(call: Dict[str, Any]) -> bool:
+    """Whether a call is charged to the continuation budget and may be resumed:
+    rate-limited and interrupted calls are neither."""
+    return not (call.get("rate_limited") or call.get("interrupted"))
 
 
 def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Participant,
@@ -188,9 +257,8 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
     in_flight: Optional[BaseException] = None
     try:
         while not server.env.finished:
-            counted = [c for c in meta["calls"] if not c.get("rate_limited")]
-            counted_this_call = [c for c in meta["calls"][invocation_start:]
-                                 if not c.get("rate_limited")]
+            counted = [c for c in meta["calls"] if _counts(c)]
+            counted_this_call = [c for c in meta["calls"][invocation_start:] if _counts(c)]
             if len(counted_this_call) > max_continuations:
                 meta["status"] = "failed"
                 meta["failure"] = (f"{len(server.env.picks)} of 23 selections after "
@@ -200,8 +268,9 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             # Ruling R2: a preassigned session id that was rate-limited last call
             # was never established with the harness; reusing it for the next
             # first/fresh call risks a real harness rejecting a re-registered id.
+            # Ruling R14: likewise for a call an interrupt killed mid-flight.
             last_call = meta["calls"][-1] if meta["calls"] else None
-            last_rate_limited = bool(last_call and last_call.get("rate_limited"))
+            last_rate_limited = bool(last_call and not _counts(last_call))
 
             cmd = None
             if counted and adapter.resume and meta.get("session_id"):
@@ -218,6 +287,7 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
             env["CFP_MARKET_SOCKET"] = str(socket_path)
             before, started = len(server.env.picks), time.time()
+            interrupted = False
             try:
                 result = runner(cmd, cwd=str(workspace), env=env, capture_output=True,
                                 text=True, timeout=adapter.timeout_seconds)
@@ -225,6 +295,10 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
             except subprocess.TimeoutExpired as exc:
                 code, out = None, _text(exc.stdout)
                 err = _text(exc.stderr) + f"\n[timed out after {adapter.timeout_seconds}s]"
+            except SessionInterrupted as exc:
+                interrupted = True
+                code, out = None, _text(exc.stdout)
+                err = _text(exc.stderr) + "\n[interrupted: harness process group terminated]"
 
             k = len(meta["calls"])
             (transcript / f"call_{k}.stdout").write_text(out, encoding="utf-8")
@@ -233,12 +307,19 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
                 meta["session_id"] = adapter.extract_session_id(out) or meta.get("session_id")
             call = {"kind": kind, "session_id": meta.get("session_id"), "returncode": code, "seconds": round(time.time() - started, 1),
                     "picks_before": before, "picks_after": len(server.env.picks)}
-            limited = (len(server.env.picks) == before and code != 0
+            # A killed call is never classified as rate-limited (R14).
+            limited = (not interrupted and len(server.env.picks) == before and code != 0
                        and adapter.is_rate_limited(out, err))
             if limited:
                 call["rate_limited"] = True
+            if interrupted:
+                call["interrupted"] = True
             meta["calls"].append(call)
             _write_json(meta_path, meta)
+            if interrupted:
+                if not server.env.finished:
+                    meta["status"] = "interrupted"
+                break
             if limited:
                 meta["status"] = "rate_limited"
                 raise RateLimited(f"{spec}: {err.strip()[:200]}")
@@ -261,12 +342,15 @@ def run_episode(spec: EpisodeSpec, adapter: HarnessAdapter, participant: Partici
         server.stop()
         shutil.rmtree(sock_dir, ignore_errors=True)
         if meta.get("status") == "running":
-            meta["status"] = "error"
-            meta["failure"] = (f"{type(in_flight).__name__}: {in_flight}" if in_flight
-                               else "episode ended without a status")
+            if isinstance(in_flight, KeyboardInterrupt):
+                meta["status"] = "interrupted"  # R14 item 6: resumable, not an error
+            else:
+                meta["status"] = "error"
+                meta["failure"] = (f"{type(in_flight).__name__}: {in_flight}" if in_flight
+                                   else "episode ended without a status")
         meta["resets"] = server.env.resets
         meta["selections_made"] = len(server.env.picks)
-        if meta["status"] == "rate_limited":
+        if meta["status"] in ("rate_limited", "interrupted"):
             meta.pop("finished_at", None)
         else:
             meta["finished_at"] = _now()

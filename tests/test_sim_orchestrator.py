@@ -186,3 +186,230 @@ def test_main_passes_harness_model_in_info(monkeypatch, tmp_path):
     assert captured["harness_info"]["a"]["model"] == "model-x"
     assert captured["harness_info"]["a"]["version"] == "1.2.3"
     assert str(captured["root"]) == str((tmp_path / "rel" / "out").resolve())
+
+
+@pytest.fixture
+def stop_flag():
+    from conv_finre_plus.simulation import orchestrator
+    orchestrator.STOP.clear()
+    yield orchestrator.STOP
+    orchestrator.STOP.clear()
+
+
+def test_run_all_stops_on_keyboard_interrupt(monkeypatch, stop_flag):
+    """R14 items 1-2: Ctrl-C after the first episode starts runs no queued
+    episode, ends live harness groups, waits for the running job's cleanup
+    and re-raises KeyboardInterrupt."""
+    import _thread
+    import time
+
+    from conv_finre_plus.simulation import orchestrator
+
+    terminated, started, finished = [], [], []
+    monkeypatch.setattr(orchestrator, "terminate_all_sessions",
+                        lambda grace=5.0: terminated.append(grace))
+
+    def episode(spec, *a, **k):
+        started.append(spec.user_id)
+        if len(started) == 1:
+            _thread.interrupt_main()  # what Ctrl-C does
+            time.sleep(0.5)           # the episode's own cleanup
+        finished.append(spec.user_id)
+        return {"status": "complete", "harness": spec.harness, "user_id": spec.user_id,
+                "run_idx": spec.run_idx, "selections_made": 23}
+
+    users = [f"User_{i}" for i in range(5)]
+    specs = plan_episodes(["a"], users, runs=1)
+    with pytest.raises(KeyboardInterrupt) as info:
+        run_all(specs, {"a": None}, {u: object() for u in users}, None, "/r", {"a": 1},
+                episode_fn=episode)
+    assert stop_flag.is_set() and terminated
+    assert started == finished == ["User_0"]  # cleanup finished before the raise
+    results = info.value.results
+    assert [r["status"] for r in results] == ["complete"] + ["interrupted"] * 4
+    assert all(r["not_started"] for r in results[1:])
+    assert [(r["harness"], r["user_id"], r["run_idx"]) for r in results] == [
+        (s.harness, s.user_id, s.run_idx) for s in specs]
+    time.sleep(0.2)
+    assert started == ["User_0"]  # nothing queued ran afterwards either
+
+
+def test_run_all_stops_when_the_flag_is_set(monkeypatch, stop_flag):
+    """R14 item 1: a job that sees the stop flag returns 'interrupted' unrun,
+    and run_all then raises KeyboardInterrupt."""
+    from conv_finre_plus.simulation import orchestrator
+
+    monkeypatch.setattr(orchestrator, "terminate_all_sessions", lambda grace=5.0: None)
+    started = []
+
+    def episode(spec, *a, **k):
+        started.append(spec)
+        stop_flag.set()
+        return {"status": "complete", "harness": spec.harness, "user_id": spec.user_id,
+                "run_idx": spec.run_idx}
+
+    users = [f"User_{i}" for i in range(4)]
+    specs = plan_episodes(["a", "b"], users, runs=1)
+    with pytest.raises(KeyboardInterrupt) as info:
+        run_all(specs, {"a": None, "b": None}, {u: object() for u in users}, None, "/r",
+                {"a": 1, "b": 1}, episode_fn=episode)
+    assert len(started) < len(specs)
+    assert sum(r["status"] == "interrupted" for r in info.value.results) == \
+        len(specs) - len(started)
+
+
+def test_backoff_stops_waiting_when_interrupted(stop_flag):
+    calls = []
+
+    def episode(*a, **k):
+        calls.append(1)
+        raise RateLimited("slow down")
+
+    meta = run_with_backoff(EpisodeSpec("a", "User_0", 0), None, None, None, "/r",
+                            episode_fn=episode, sleep=lambda s: stop_flag.set())
+    assert meta["status"] == "interrupted" and calls == [1]
+
+
+def test_stop_signal_handler(monkeypatch, stop_flag):
+    """R14 item 4: the handler sets the flag, ends harness groups and raises
+    KeyboardInterrupt once; a repeat signal only ends groups again."""
+    import signal
+
+    from conv_finre_plus.simulation import orchestrator
+
+    calls = []
+    monkeypatch.setattr(orchestrator, "terminate_all_sessions",
+                        lambda grace=5.0: calls.append(grace))
+    with pytest.raises(KeyboardInterrupt):
+        orchestrator._on_stop_signal(signal.SIGTERM, None)
+    assert stop_flag.is_set() and len(calls) == 1
+    orchestrator._on_stop_signal(signal.SIGINT, None)
+    assert len(calls) == 2
+
+
+def _patch_main_inputs(monkeypatch):
+    from conv_finre_plus.simulation.harness import HarnessAdapter
+
+    ad = HarnessAdapter(name="a", first=["a", "{prompt}"], version=["a", "--version"])
+    monkeypatch.setattr("conv_finre_plus.simulation.harness.load_adapters", lambda p: {"a": ad})
+    monkeypatch.setattr("conv_finre_plus.simulation.harness.probe_version", lambda a: "1")
+    monkeypatch.setattr("conv_finre_plus.simulation.participants.load_participants",
+                        lambda q, t: [type("P", (), {"user_id": f"User_{i}"})()
+                                      for i in range(3)])
+    monkeypatch.setattr("conv_finre_plus.simulation.platform_data.load_platform_market",
+                        lambda p: None)
+    monkeypatch.setattr("multi_llm_finre.env.load_dotenv_file", lambda *a, **k: None)
+
+
+def test_main_installs_handlers_and_exits_130(monkeypatch, tmp_path, capsys, stop_flag):
+    import signal
+
+    from conv_finre_plus.simulation import orchestrator
+
+    _patch_main_inputs(monkeypatch)
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    seen = {}
+
+    def fake_run_all(specs, *a, **kw):
+        seen.update({s: signal.getsignal(s) for s in before})
+        results = [{"status": "complete", "harness": "a"}] + [
+            {"status": "interrupted", "harness": "a", "not_started": True}] * (len(specs) - 1)
+        raise orchestrator.BatchInterrupted(results)
+    monkeypatch.setattr(orchestrator, "run_all", fake_run_all)
+    cfg = tmp_path / "run.yaml"
+    cfg.write_text(f"output_root: {tmp_path / 'out'}\nharnesses: [a]\nruns: 1\n")
+    assert orchestrator.main(["--config", str(cfg)]) == 130
+    assert all(h is orchestrator._on_stop_signal for h in seen.values())
+    assert {s: signal.getsignal(s) for s in before} == before
+    out = capsys.readouterr().out.strip().splitlines()[-1]
+    assert out == "interrupted: 1 of 3 episodes ran (0 cut off mid-episode), 2 not started"
+
+
+def test_sigterm_stops_a_running_batch(tmp_path):
+    """R14 items 2-4 end to end: SIGTERM to `python -m ...orchestrator` with a
+    fake harness mid-call exits 130, kills the harness group and leaves the
+    episode 'interrupted'. Only the participant/market loaders are stubbed
+    (the real ones need the study data)."""
+    import json
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    fake = Path(__file__).parent / "fake_agent.py"
+    (tmp_path / "harnesses.yaml").write_text(json.dumps({"harnesses": {"fake": {
+        "first": [sys.executable, str(fake), "{prompt}", "{session_id}"],
+        "resume": [sys.executable, str(fake), "{prompt}", "{session_id}"],
+        "version": [sys.executable, "-c", "print('fake 1.0')"],
+        "session": "preassign", "timeout_seconds": 120}}}))
+    (tmp_path / "run.yaml").write_text(json.dumps({
+        "output_root": str(tmp_path / "out"), "harness_config": str(tmp_path / "harnesses.yaml"),
+        "harnesses": ["fake"], "runs": 2, "concurrency": {"fake": 1}}))
+    (tmp_path / "driver.py").write_text(
+        "import sys\n"
+        "from conv_finre_plus.simulation import participants, platform_data\n"
+        "from conv_finre_plus.simulation.participants import Participant\n"
+        "import multi_llm_finre.env as envmod\n"
+        "from sim_fixtures import make_market\n"
+        "participants.load_participants = lambda q, t: [Participant(\n"
+        "    user_id='User_0', persona=[('Age?', '25-34')], selections=[])]\n"
+        "platform_data.load_platform_market = lambda p: make_market()\n"
+        "envmod.load_dotenv_file = lambda *a, **k: None\n"
+        "import runpy\n"
+        "sys.argv = ['orchestrator', '--config', sys.argv[1]]\n"
+        "runpy.run_module('conv_finre_plus.simulation.orchestrator', run_name='__main__', alter_sys=True)\n")
+    pidfile = tmp_path / "pids"
+    src = Path(__file__).resolve().parents[1] / "src"
+    env = dict(os.environ, FAKE_MODE="pick_then_hang", FAKE_PICKS_PER_CALL="3",
+               FAKE_PIDFILE=str(pidfile),
+               PYTHONPATH=os.pathsep.join([str(src), str(Path(__file__).parent)]))
+    proc = subprocess.Popen([sys.executable, str(tmp_path / "driver.py"),
+                             str(tmp_path / "run.yaml")], env=env, cwd=str(tmp_path),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    pids = []
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline and not (pidfile.exists() and pidfile.read_text().strip()):
+            assert proc.poll() is None, proc.communicate()
+            time.sleep(0.05)
+        pids = [int(x) for x in pidfile.read_text().split()]
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=30)
+        assert proc.returncode == 130, err
+        assert "interrupted: 1 of 2 episodes ran (1 cut off mid-episode), 1 not started" in out
+        deadline = time.time() + 2
+        while time.time() < deadline and any(Path(f"/proc/{p}").exists()
+                                             and _not_zombie(p) for p in pids):
+            time.sleep(0.05)
+        assert not any(Path(f"/proc/{p}").exists() and _not_zombie(p) for p in pids)
+        ep = tmp_path / "out" / "fake" / "User_0"
+        meta = json.loads((ep / "run_0" / "episode_meta.json").read_text())
+        assert meta["status"] == "interrupted" and meta["selections_made"] == 3
+        assert not (ep / "run_1").exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def _not_zombie(pid: int) -> bool:
+    from pathlib import Path
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def test_slurm_script_delivers_the_signal_to_python():
+    """R14 item 5: python is the batch step (exec) and gets TERM before the limit."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "run_simulation.sh").read_text()
+    assert "#SBATCH --signal=B:TERM@120" in text.splitlines()
+    assert 'exec "$PY" -m conv_finre_plus.simulation.orchestrator "$@"' in text

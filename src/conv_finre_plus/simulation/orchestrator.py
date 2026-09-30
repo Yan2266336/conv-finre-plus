@@ -3,19 +3,43 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from .episode import EpisodeSpec, RateLimited, run_episode
+from .episode import (EpisodeSpec, RateLimited, reset_sessions, run_episode,
+                      terminate_all_sessions)
 
 DEFAULT_HARNESSES = ["claude_code", "codex", "deepseek_harness", "openclaw"]
+
+# Ruling R14: set on Ctrl-C / SIGTERM; no episode starts once it is set.
+STOP = threading.Event()
+
+
+class BatchInterrupted(KeyboardInterrupt):
+    """run_all was interrupted; `results` holds one entry per spec, with
+    status 'interrupted' for every episode that never ran."""
+
+    def __init__(self, results: List[Dict[str, Any]]) -> None:
+        super().__init__("batch interrupted")
+        self.results = results
+
+
+def _interrupted(spec: EpisodeSpec) -> Dict[str, Any]:
+    """Result for an episode that was never started because of an interrupt."""
+    return {"status": "interrupted", "harness": spec.harness, "user_id": spec.user_id,
+            "run_idx": spec.run_idx, "not_started": True}
+
+
+def _stoppable_sleep(seconds: float) -> None:
+    STOP.wait(seconds)
 
 
 class SimulationRunConfig(BaseModel):
@@ -46,7 +70,7 @@ def plan_episodes(harnesses: Sequence[str], user_ids: Sequence[str], runs: int,
 
 def run_with_backoff(spec: EpisodeSpec, adapter, participant, market, root, *,
                      episode_fn: Callable[..., Dict[str, Any]] = run_episode,
-                     sleep: Callable[[float], None] = time.sleep,
+                     sleep: Callable[[float], None] = _stoppable_sleep,
                      max_retries: int = 8, base_delay: float = 60,
                      **kwargs) -> Dict[str, Any]:
     for attempt in range(max_retries + 1):
@@ -58,6 +82,8 @@ def run_with_backoff(spec: EpisodeSpec, adapter, participant, market, root, *,
                         "user_id": spec.user_id, "run_idx": spec.run_idx,
                         "failure": str(exc)}
             sleep(min(3600.0, base_delay * 2 ** attempt))
+            if STOP.is_set():  # interrupted while backing off: do not retry
+                return _interrupted(spec)
     raise AssertionError("unreachable")
 
 
@@ -68,7 +94,7 @@ _CIRCUIT_STATUSES = {"failed", "rate_limited", "error"}
 def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
             participants: Dict[str, Any], market, root, concurrency: Dict[str, int], *,
             episode_fn: Callable[..., Dict[str, Any]] = run_episode,
-            sleep: Callable[[float], None] = time.sleep, max_continuations: int = 3,
+            sleep: Callable[[float], None] = _stoppable_sleep, max_continuations: int = 3,
             harness_info: Optional[Dict[str, Dict[str, Any]]] = None,
             circuit_limit: int = CIRCUIT_LIMIT) -> List[Dict[str, Any]]:
     """Each harness gets its own pool (max_workers = its concurrency) and all
@@ -77,7 +103,15 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
     Circuit breaker (Ruling R12): after `circuit_limit` consecutive finished
     episodes of one harness that failed without a single selection, no new
     episode of that harness is started; the rest return status circuit_open.
+
+    Interrupt (Ruling R14): on KeyboardInterrupt, or once STOP is set, no
+    queued episode starts, every live harness process group is terminated,
+    the running episodes finish their own cleanup (meta written, server
+    stopped), and BatchInterrupted (a KeyboardInterrupt) is raised with one
+    result per spec.
     """
+    STOP.clear()
+    reset_sessions()
     harnesses = sorted({s.harness for s in specs})
     lock = threading.Lock()
     streak = {h: 0 for h in harnesses}
@@ -94,7 +128,26 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
                       f"failed without a selection; starting no more {harness} episodes",
                       file=sys.stderr, flush=True)
 
-    def job(spec: EpisodeSpec) -> Dict[str, Any]:
+    # Jobs record their own outcome and the number running: after an
+    # interrupt, a future lost mid-submit or a pool thread that is not yet
+    # joinable must still be waited for and reported.
+    idle = threading.Condition()
+    active = [0]
+    outcomes: Dict[int, Dict[str, Any]] = {}
+
+    def job(index: int, spec: EpisodeSpec) -> Dict[str, Any]:
+        with idle:
+            active[0] += 1
+        try:
+            meta = _interrupted(spec) if STOP.is_set() else started(spec)
+            outcomes[index] = meta
+            return meta
+        finally:
+            with idle:
+                active[0] -= 1
+                idle.notify_all()
+
+    def started(spec: EpisodeSpec) -> Dict[str, Any]:
         with lock:
             if open_circuit[spec.harness]:
                 return {"status": "circuit_open", "harness": spec.harness,
@@ -121,12 +174,41 @@ def run_all(specs: Sequence[EpisodeSpec], adapters: Dict[str, Any],
 
     pools = {h: ThreadPoolExecutor(max_workers=max(1, concurrency.get(h, 1)),
                                    thread_name_prefix=f"sim-{h}") for h in harnesses}
+    futures: List[Any] = []
     try:
-        futures = [pools[s.harness].submit(job, s) for s in specs]
+        for i, s in enumerate(specs):
+            futures.append(pools[s.harness].submit(job, i, s))
+        pending = set(futures)
+        while pending:
+            if STOP.is_set():
+                raise KeyboardInterrupt
+            # A timeout, so the main thread keeps noticing signals and STOP.
+            _, pending = wait(pending, timeout=0.5)
         return [f.result() for f in futures]
+    except KeyboardInterrupt:
+        STOP.set()
+        for pool in pools.values():
+            pool.shutdown(wait=False, cancel_futures=True)
+        terminate_all_sessions()
+        # Running episodes now write their meta and stop their servers.
+        with idle:
+            idle.wait_for(lambda: active[0] == 0)
+        results = [outcomes.get(i) or _interrupted(s) for i, s in enumerate(specs)]
+        raise BatchInterrupted(results) from None
     finally:
         for pool in pools.values():
             pool.shutdown(wait=True)
+
+
+def _on_stop_signal(signum, frame) -> None:
+    """SIGINT/SIGTERM (Ruling R14): stop starting episodes, end every harness
+    process group, and raise KeyboardInterrupt in the main thread so run_all
+    cleans up. A repeat signal during that cleanup only ends groups again."""
+    first = not STOP.is_set()
+    STOP.set()
+    terminate_all_sessions()
+    if first:
+        raise KeyboardInterrupt(f"signal {signum}")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -175,9 +257,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"harness not runnable here: {unavailable}", file=sys.stderr)
         return 2
     market = load_platform_market(cfg.platform_market_path)
-    results = run_all(specs, adapters, people, market, Path(cfg.output_root).resolve(),
-                      cfg.concurrency,
-                      max_continuations=cfg.max_continuations, harness_info=info)
+    installed = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            installed[sig] = signal.signal(sig, _on_stop_signal)
+    try:
+        results = run_all(specs, adapters, people, market, Path(cfg.output_root).resolve(),
+                          cfg.concurrency,
+                          max_continuations=cfg.max_continuations, harness_info=info)
+    except KeyboardInterrupt as exc:
+        results = getattr(exc, "results", None)
+        if results is None:
+            print(f"interrupted: {len(specs)} episodes planned", flush=True)
+        else:
+            unrun = sum(1 for r in results if r.get("not_started"))
+            cut = sum(1 for r in results
+                      if r.get("status") == "interrupted" and not r.get("not_started"))
+            print(f"interrupted: {len(results) - unrun} of {len(specs)} episodes ran "
+                  f"({cut} cut off mid-episode), {unrun} not started", flush=True)
+        return 130
+    finally:
+        for sig, previous in installed.items():
+            signal.signal(sig, previous)
     summary: Dict[str, Dict[str, int]] = {}
     for meta in results:
         by = summary.setdefault(meta.get("harness", "?"), {})
